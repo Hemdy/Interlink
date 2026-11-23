@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { formatDate, formatDateTime, formatTime } from "@interlink/utils";
 import {
   BookOpen,
@@ -540,6 +540,40 @@ export function MentorshipWorkspaceClient({
     }
   }
 
+  const router = useRouter();
+  const [openingDm, setOpeningDm] = useState(false);
+
+  async function handleOpenPrivateConversation() {
+    if (conversationId) {
+      router.push(`/messages?chat=${conversationId}`);
+      return;
+    }
+    setOpeningDm(true);
+    try {
+      const res = await fetch("/api/v1/conversations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ mentorshipId: mentorship.id }),
+      });
+      const json = (await res.json()) as {
+        data?: { conversationId: string };
+        error?: { message: string };
+      };
+      if (res.ok && json.data?.conversationId) {
+        router.push(`/messages?chat=${json.data.conversationId}`);
+      } else {
+        pushToast({
+          kind: "error",
+          title: json.error?.message ?? "Unable to open private conversation",
+        });
+      }
+    } catch {
+      pushToast({ kind: "error", title: "Network error opening conversation" });
+    } finally {
+      setOpeningDm(false);
+    }
+  }
+
   async function sendMessage(
     content: string,
     attachmentUrl?: string | null,
@@ -864,7 +898,11 @@ export function MentorshipWorkspaceClient({
                 <Button variant="outline" onClick={() => setTab("sessions")}>
                   <Calendar className="h-4 w-4" /> Propose or Review Sessions
                 </Button>
-                <Button variant="outline" onClick={() => setTab("messages")}>
+                <Button
+                  variant="outline"
+                  loading={openingDm}
+                  onClick={() => void handleOpenPrivateConversation()}
+                >
                   <MessageSquare className="h-4 w-4" /> Open Private Conversation
                 </Button>
               </div>

@@ -42,7 +42,7 @@ import { CreatePostModal } from "@/features/dashboard/ui/CreatePostModal";
 import { ProfileEditorClient } from "@/features/profiles/ui/ProfileEditorClient";
 import { ProfileSettingsPanel } from "@/features/profiles/ui/ProfileSettingsPanel";
 
-type ContentTab = "posts" | "videos" | "articles";
+type ContentTab = "posts" | "videos" | "articles" | "liked" | "saved";
 type ProfilePanel = "content" | "edit" | "settings";
 
 interface ProfileHubClientProps {
@@ -63,6 +63,9 @@ interface ProfileHubClientProps {
     linkedinUrl: string | null;
     portfolioUrl: string | null;
     mentorshipApproach: string | null;
+    mentorshipGoals?: string | null;
+    targetMenteeTypes?: string[];
+    expectedMenteeOutcomes?: string | null;
     sessionPreference: "online" | "in_person" | "hybrid";
     availabilityStatus: "accepting" | "paused" | "full";
     maximumMentees: number;
@@ -102,6 +105,8 @@ interface ProfileHubClientProps {
   initialPosts: CommunityPostItem[];
   initialVideos: UserPublishedReelItem[];
   initialArticles: UserPublishedArticleItem[];
+  initialLikedPosts?: CommunityPostItem[];
+  initialSavedPosts?: CommunityPostItem[];
   blockedUsers?: Array<{ blockedUserId: string; firstName: string; lastName: string }>;
   unreadNotifications?: number;
   membershipTier?: MembershipTier;
@@ -117,6 +122,8 @@ export function ProfileHubClient({
   initialPosts,
   initialVideos,
   initialArticles,
+  initialLikedPosts = [],
+  initialSavedPosts = [],
   blockedUsers = [],
   unreadNotifications = 0,
   membershipTier = "free",
@@ -128,6 +135,8 @@ export function ProfileHubClient({
   const [posts, setPosts] = useState<CommunityPostItem[]>(initialPosts);
   const [videos, setVideos] = useState<UserPublishedReelItem[]>(initialVideos);
   const [articles, setArticles] = useState<UserPublishedArticleItem[]>(initialArticles);
+  const [likedPosts, setLikedPosts] = useState<CommunityPostItem[]>(initialLikedPosts);
+  const [savedPosts, setSavedPosts] = useState<CommunityPostItem[]>(initialSavedPosts);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [inspectedPost, setInspectedPost] = useState<CommunityPostItem | null>(null);
@@ -374,6 +383,42 @@ export function ProfileHubClient({
     }
   }
 
+  async function handleUnlikeInteractedPost(postId: string) {
+    const previousLiked = likedPosts;
+    setLikedPosts((prev) => prev.filter((p) => p.id !== postId));
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId
+          ? { ...p, viewerHasLiked: false, likesCount: Math.max(0, p.likesCount - 1) }
+          : p,
+      ),
+    );
+    try {
+      const res = await fetch(`/api/v1/posts/${postId}/like`, { method: "POST" });
+      if (!res.ok) throw new Error("Failed");
+      pushToast({ kind: "info", title: "Removed from liked posts" });
+    } catch {
+      setLikedPosts(previousLiked);
+      pushToast({ kind: "error", title: "Unable to unlike post" });
+    }
+  }
+
+  async function handleRemoveSavedPost(postId: string) {
+    const previousSaved = savedPosts;
+    setSavedPosts((prev) => prev.filter((p) => p.id !== postId));
+    setPosts((prev) =>
+      prev.map((p) => (p.id === postId ? { ...p, viewerHasBookmarked: false } : p)),
+    );
+    try {
+      const res = await fetch(`/api/v1/posts/${postId}/bookmark`, { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed");
+      pushToast({ kind: "info", title: "Removed from saved posts" });
+    } catch {
+      setSavedPosts(previousSaved);
+      pushToast({ kind: "error", title: "Unable to remove saved post" });
+    }
+  }
+
   const tabs: Array<{
     id: ContentTab;
     label: string;
@@ -393,6 +438,8 @@ export function ProfileHubClient({
       count: articlePosts.length + articles.length,
       icon: FileText,
     },
+    { id: "liked", label: "Liked", count: likedPosts.length, icon: Heart },
+    { id: "saved", label: "Saved", count: savedPosts.length, icon: Bookmark },
   ];
 
   return (
@@ -547,7 +594,7 @@ export function ProfileHubClient({
 
       {/* Content Tabs Bar (Shown when viewing profile content) */}
       {activePanel === "content" && (
-        <div className="grid grid-cols-3 rounded-2xl bg-interlink-surface p-1 shadow-subtle">
+        <div className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-2xl bg-interlink-surface p-1 shadow-subtle sm:grid sm:grid-cols-5">
           {tabs.map((tab) => {
             const Icon = tab.icon;
             const active = contentTab === tab.id;
@@ -556,7 +603,7 @@ export function ProfileHubClient({
                 key={tab.id}
                 type="button"
                 onClick={() => setContentTab(tab.id)}
-                className={`flex items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-xs font-semibold transition-colors ${
+                className={`flex shrink-0 items-center justify-center gap-1.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors sm:px-2 ${
                   active
                     ? "bg-interlink-forest text-white shadow-subtle"
                     : "text-interlink-muted hover:text-interlink-ink"
@@ -943,6 +990,128 @@ export function ProfileHubClient({
         )
       )}
 
+      {/* TAB 4 & 5: LIKED POSTS & SAVED POSTS */}
+      {activePanel === "content" && (contentTab === "liked" || contentTab === "saved") && (() => {
+        const isSavedTab = contentTab === "saved";
+        const list = isSavedTab ? savedPosts : likedPosts;
+
+        if (list.length === 0) {
+          return (
+            <Card className="p-8 text-center">
+              {isSavedTab ? (
+                <Bookmark className="mx-auto h-7 w-7 text-interlink-muted" />
+              ) : (
+                <Heart className="mx-auto h-7 w-7 text-interlink-muted" />
+              )}
+              <h2 className="mt-3 font-display text-base font-semibold text-interlink-ink">
+                {isSavedTab ? "No saved posts yet" : "No liked posts yet"}
+              </h2>
+              <p className="mt-1 text-xs text-interlink-muted">
+                {isSavedTab
+                  ? "Bookmark helpful posts from the Home Feed to revisit them anytime."
+                  : "Posts you like from the Home Feed will appear here."}
+              </p>
+              <Link
+                href="/dashboard"
+                className="mt-4 inline-flex items-center rounded-full bg-interlink-forest px-5 py-2 text-xs font-semibold text-white hover:bg-interlink-forest-hover"
+              >
+                Explore Home Feed
+              </Link>
+            </Card>
+          );
+        }
+
+        return (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {list.map((post) => (
+              <div
+                key={`${contentTab}-${post.id}`}
+                className="group flex flex-col justify-between overflow-hidden rounded-2xl bg-interlink-surface shadow-subtle transition-shadow hover:shadow-card"
+              >
+                <button
+                  type="button"
+                  onClick={() => setInspectedPost(post)}
+                  className="flex flex-1 flex-col text-left focus:outline-none"
+                >
+                  {post.mediaUrl && post.mediaType === "image" ? (
+                    <div className="relative aspect-[16/10] w-full overflow-hidden bg-interlink-app-bg">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={post.mediaUrl}
+                        alt={post.title || "Post thumbnail"}
+                        className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                    </div>
+                  ) : post.mediaUrl && post.mediaType === "video" ? (
+                    <div className="relative aspect-[16/10] w-full bg-black">
+                      <video
+                        src={post.mediaUrl}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="h-full w-full object-cover opacity-90"
+                      />
+                      <span className="absolute right-2.5 top-2.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white">
+                        <Play className="ml-0.5 h-3.5 w-3.5 fill-current" />
+                      </span>
+                    </div>
+                  ) : null}
+
+                  <div className="flex flex-1 flex-col p-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate text-xs font-semibold text-interlink-ink">
+                        {post.authorName}
+                      </span>
+                      <Badge tone="forest" className="shrink-0 text-[10px]">
+                        {post.topic}
+                      </Badge>
+                    </div>
+                    {post.title && (
+                      <h3 className="mt-2 line-clamp-2 font-display text-sm font-semibold text-interlink-ink">
+                        {post.title}
+                      </h3>
+                    )}
+                    <p className="mt-1 line-clamp-3 text-xs leading-relaxed text-interlink-muted">
+                      {post.body}
+                    </p>
+                  </div>
+                </button>
+
+                <div className="flex items-center justify-between gap-2 bg-interlink-app-bg/55 px-4 py-2.5 text-xs">
+                  <Link
+                    href={`/dashboard?post=${post.id}#post-${post.id}`}
+                    className="inline-flex items-center gap-1 font-semibold text-interlink-forest hover:underline"
+                  >
+                    Open post <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </Link>
+                  {isSavedTab ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveSavedPost(post.id)}
+                      aria-label="Remove from saved posts"
+                      className="inline-flex items-center gap-1 rounded-full bg-interlink-surface px-2.5 py-1 text-[11px] font-semibold text-amber-600 shadow-subtle transition-colors hover:bg-amber-50 dark:text-amber-400"
+                    >
+                      <Bookmark className="h-3 w-3 fill-current" aria-hidden="true" />
+                      Remove
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void handleUnlikeInteractedPost(post.id)}
+                      aria-label="Unlike post"
+                      className="inline-flex items-center gap-1 rounded-full bg-interlink-surface px-2.5 py-1 text-[11px] font-semibold text-rose-600 shadow-subtle transition-colors hover:bg-rose-50 dark:text-rose-400"
+                    >
+                      <Heart className="h-3 w-3 fill-current" aria-hidden="true" />
+                      Unlike
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
+
       {/* EXPANDABLE SECTION: FULL PROFILE DETAILS EDITOR */}
       {activePanel === "edit" && (
         <div className="animate-hero-up">
@@ -1042,11 +1211,19 @@ export function ProfileHubClient({
               />
             )}
 
-            <div className="flex items-center justify-between border-t border-interlink-border pt-3 text-xs text-interlink-muted">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-interlink-border pt-3 text-xs text-interlink-muted">
               <span>
-                {inspectedPost.likesCount} likes · {inspectedPost.commentsCount} comments
+                By {inspectedPost.authorName} · {inspectedPost.likesCount} likes ·{" "}
+                {inspectedPost.commentsCount} comments
               </span>
-              <div className="flex gap-2">
+              <div className="flex items-center gap-2">
+                <Link
+                  href={`/dashboard?post=${inspectedPost.id}#post-${inspectedPost.id}`}
+                  onClick={() => setInspectedPost(null)}
+                  className="inline-flex h-8 items-center gap-1 rounded-full bg-interlink-forest px-3 text-xs font-semibold text-white hover:bg-interlink-forest-hover"
+                >
+                  Open on Feed <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </Link>
                 <Button
                   type="button"
                   size="sm"

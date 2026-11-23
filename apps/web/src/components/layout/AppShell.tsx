@@ -44,6 +44,7 @@ import {
 } from "@/components/layout/MobilePWABottomNav";
 import { WorkspaceHeaderProvider } from "@/components/layout/WorkspaceHeaderContext";
 import { useTopNavScrollVisibility } from "@/components/layout/useTopNavScrollVisibility";
+import { DirectCallProvider } from "@/features/calling/DirectCallProvider";
 
 interface NavItem {
   label: string;
@@ -255,6 +256,14 @@ export function AppShell({
   );
 
   return (
+    <DirectCallProvider
+      currentUser={{
+        id: user.id,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        profileImage: user.profileImage,
+      }}
+    >
     <div
       className={`min-h-screen transition-colors ${
         isHomeFeedRoute
@@ -471,5 +480,6 @@ export function AppShell({
         />
       )}
     </div>
+    </DirectCallProvider>
   );
 }

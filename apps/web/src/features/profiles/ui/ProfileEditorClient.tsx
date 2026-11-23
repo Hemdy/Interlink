@@ -48,6 +48,9 @@ export function ProfileEditorClient({
     linkedinUrl: string | null;
     portfolioUrl: string | null;
     mentorshipApproach: string | null;
+    mentorshipGoals?: string | null;
+    targetMenteeTypes?: string[];
+    expectedMenteeOutcomes?: string | null;
     sessionPreference: "online" | "in_person" | "hybrid";
     availabilityStatus: "accepting" | "paused" | "full";
     maximumMentees: number;
@@ -119,6 +122,15 @@ export function ProfileEditorClient({
   const [portfolioUrl, setPortfolioUrl] = useState(initialMentor?.portfolioUrl ?? "");
   const [mentorshipApproach, setMentorshipApproach] = useState(
     initialMentor?.mentorshipApproach ?? "",
+  );
+  const [mentorshipGoals, setMentorshipGoals] = useState(
+    initialMentor?.mentorshipGoals ?? "",
+  );
+  const [targetMenteeTypesText, setTargetMenteeTypesText] = useState(
+    initialMentor?.targetMenteeTypes?.join(", ") ?? "",
+  );
+  const [expectedMenteeOutcomes, setExpectedMenteeOutcomes] = useState(
+    initialMentor?.expectedMenteeOutcomes ?? "",
   );
   const [sessionPreference, setSessionPreference] = useState<"online" | "in_person" | "hybrid">(
     initialMentor?.sessionPreference ?? initialMentee?.sessionPreference ?? "online",
@@ -210,6 +222,9 @@ export function ProfileEditorClient({
             linkedinUrl: linkedinUrl || null,
             portfolioUrl: portfolioUrl || null,
             mentorshipApproach: mentorshipApproach || null,
+            mentorshipGoals: mentorshipGoals || null,
+            targetMenteeTypes: splitCsv(targetMenteeTypesText),
+            expectedMenteeOutcomes: expectedMenteeOutcomes || null,
             sessionPreference,
             availabilityStatus,
             maximumMentees: Number.parseInt(maximumMentees, 10) || 3,
@@ -488,6 +503,26 @@ export function ProfileEditorClient({
                 onChange={(e) => setBiography(e.target.value)}
                 required
                 rows={4}
+              />
+              <Textarea
+                label="Mentorship Goals & Objectives"
+                placeholder="What do you hope to accomplish with mentees?"
+                value={mentorshipGoals}
+                onChange={(e) => setMentorshipGoals(e.target.value)}
+                rows={3}
+              />
+              <Input
+                label="Target Mentee Types (comma-separated)"
+                placeholder="Students, Early-Career Professionals, Career Switchers"
+                value={targetMenteeTypesText}
+                onChange={(e) => setTargetMenteeTypesText(e.target.value)}
+              />
+              <Textarea
+                label="Expected Mentorship Outcomes"
+                placeholder="What outcomes should mentees expect to achieve with your guidance?"
+                value={expectedMenteeOutcomes}
+                onChange={(e) => setExpectedMenteeOutcomes(e.target.value)}
+                rows={3}
               />
               <Textarea
                 label="Mentorship Approach"

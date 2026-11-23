@@ -3,6 +3,7 @@ import {
   communityPosts,
   getDb,
   mentorReels,
+  postBookmarks,
   postComments,
   postLikes,
   resources,
@@ -35,45 +36,38 @@ export interface CommunityPostItem {
   likesCount: number;
   commentsCount: number;
   viewerHasLiked: boolean;
+  viewerHasBookmarked: boolean;
   comments: CommunityPostCommentItem[];
   createdAt: string;
 }
 
-export async function listPublicCommunityPosts(
+interface RawCommunityPostRow {
+  id: string;
+  authorId: string;
+  authorFirstName: string;
+  authorLastName: string;
+  authorImage: string | null;
+  postType: CommunityPostType;
+  topic: string;
+  title: string | null;
+  body: string;
+  mediaUrl: string | null;
+  mediaType: string | null;
+  externalLink: string | null;
+  likesCount: number;
+  commentsCount: number;
+  createdAt: Date;
+}
+
+async function hydrateCommunityPosts(
+  postRows: RawCommunityPostRow[],
   viewerUserId?: string | null,
-  limit = 30,
 ): Promise<CommunityPostItem[]> {
-  const db = getDb();
-
-  const postRows = await db
-    .select({
-      id: communityPosts.id,
-      authorId: communityPosts.authorId,
-      authorFirstName: users.firstName,
-      authorLastName: users.lastName,
-      authorImage: users.profileImage,
-      postType: communityPosts.postType,
-      topic: communityPosts.topic,
-      title: communityPosts.title,
-      body: communityPosts.body,
-      mediaUrl: communityPosts.mediaUrl,
-      mediaType: communityPosts.mediaType,
-      externalLink: communityPosts.externalLink,
-      likesCount: communityPosts.likesCount,
-      commentsCount: communityPosts.commentsCount,
-      createdAt: communityPosts.createdAt,
-    })
-    .from(communityPosts)
-    .innerJoin(users, eq(communityPosts.authorId, users.id))
-    .where(eq(communityPosts.isPublished, true))
-    .orderBy(desc(communityPosts.createdAt))
-    .limit(limit);
-
   if (postRows.length === 0) return [];
-
+  const db = getDb();
   const postIds = postRows.map((p) => p.id);
 
-  const [commentRows, viewerLikes] = await Promise.all([
+  const [commentRows, viewerLikes, viewerBookmarks] = await Promise.all([
     db
       .select({
         id: postComments.id,
@@ -93,11 +87,20 @@ export async function listPublicCommunityPosts(
       ? db
           .select({ postId: postLikes.postId })
           .from(postLikes)
-          .where(eq(postLikes.userId, viewerUserId))
+          .where(and(eq(postLikes.userId, viewerUserId), inArray(postLikes.postId, postIds)))
+      : Promise.resolve([]),
+    viewerUserId
+      ? db
+          .select({ postId: postBookmarks.postId })
+          .from(postBookmarks)
+          .where(
+            and(eq(postBookmarks.userId, viewerUserId), inArray(postBookmarks.postId, postIds)),
+          )
       : Promise.resolve([]),
   ]);
 
   const likedPostIds = new Set(viewerLikes.map((l) => l.postId));
+  const bookmarkedPostIds = new Set(viewerBookmarks.map((b) => b.postId));
   const commentsByPost = new Map<string, CommunityPostCommentItem[]>();
 
   for (const row of commentRows) {
@@ -134,9 +137,44 @@ export async function listPublicCommunityPosts(
     likesCount: row.likesCount,
     commentsCount: row.commentsCount,
     viewerHasLiked: likedPostIds.has(row.id),
+    viewerHasBookmarked: bookmarkedPostIds.has(row.id),
     comments: commentsByPost.get(row.id) ?? [],
     createdAt: row.createdAt.toISOString(),
   }));
+}
+
+const COMMUNITY_POST_SELECT = {
+  id: communityPosts.id,
+  authorId: communityPosts.authorId,
+  authorFirstName: users.firstName,
+  authorLastName: users.lastName,
+  authorImage: users.profileImage,
+  postType: communityPosts.postType,
+  topic: communityPosts.topic,
+  title: communityPosts.title,
+  body: communityPosts.body,
+  mediaUrl: communityPosts.mediaUrl,
+  mediaType: communityPosts.mediaType,
+  externalLink: communityPosts.externalLink,
+  likesCount: communityPosts.likesCount,
+  commentsCount: communityPosts.commentsCount,
+  createdAt: communityPosts.createdAt,
+};
+
+export async function listPublicCommunityPosts(
+  viewerUserId?: string | null,
+  limit = 30,
+): Promise<CommunityPostItem[]> {
+  const db = getDb();
+  const postRows = await db
+    .select(COMMUNITY_POST_SELECT)
+    .from(communityPosts)
+    .innerJoin(users, eq(communityPosts.authorId, users.id))
+    .where(eq(communityPosts.isPublished, true))
+    .orderBy(desc(communityPosts.createdAt))
+    .limit(limit);
+
+  return hydrateCommunityPosts(postRows, viewerUserId);
 }
 
 export interface UserPublishedArticleItem {
@@ -170,23 +208,7 @@ export async function listUserPublishedContent(userId: string): Promise<{
 
   const [postRows, reelRows, articleRows] = await Promise.all([
     db
-      .select({
-        id: communityPosts.id,
-        authorId: communityPosts.authorId,
-        authorFirstName: users.firstName,
-        authorLastName: users.lastName,
-        authorImage: users.profileImage,
-        postType: communityPosts.postType,
-        topic: communityPosts.topic,
-        title: communityPosts.title,
-        body: communityPosts.body,
-        mediaUrl: communityPosts.mediaUrl,
-        mediaType: communityPosts.mediaType,
-        externalLink: communityPosts.externalLink,
-        likesCount: communityPosts.likesCount,
-        commentsCount: communityPosts.commentsCount,
-        createdAt: communityPosts.createdAt,
-      })
+      .select(COMMUNITY_POST_SELECT)
       .from(communityPosts)
       .innerJoin(users, eq(communityPosts.authorId, users.id))
       .where(eq(communityPosts.authorId, userId))
@@ -224,73 +246,10 @@ export async function listUserPublishedContent(userId: string): Promise<{
       .limit(40),
   ]);
 
-  const postIds = postRows.map((r) => r.id);
-  const [commentRows, likedRows] = await Promise.all([
-    postIds.length > 0
-      ? db
-          .select({
-            id: postComments.id,
-            postId: postComments.postId,
-            authorId: postComments.authorId,
-            authorFirstName: users.firstName,
-            authorLastName: users.lastName,
-            authorImage: users.profileImage,
-            content: postComments.content,
-            createdAt: postComments.createdAt,
-          })
-          .from(postComments)
-          .innerJoin(users, eq(postComments.authorId, users.id))
-          .where(inArray(postComments.postId, postIds))
-          .orderBy(asc(postComments.createdAt))
-      : Promise.resolve([]),
-    postIds.length > 0
-      ? db
-          .select({ postId: postLikes.postId })
-          .from(postLikes)
-          .where(eq(postLikes.userId, userId))
-      : Promise.resolve([]),
-  ]);
-
-  const likedSet = new Set(likedRows.map((l) => l.postId));
-  const commentsByPost = new Map<string, CommunityPostCommentItem[]>();
-  for (const row of commentRows) {
-    const existing = commentsByPost.get(row.postId) ?? [];
-    existing.push({
-      id: row.id,
-      postId: row.postId,
-      authorId: row.authorId,
-      authorName: `${row.authorFirstName} ${row.authorLastName}`.trim(),
-      authorImage: row.authorImage,
-      content: row.content,
-      createdAt: row.createdAt.toISOString(),
-    });
-    commentsByPost.set(row.postId, existing);
-  }
+  const hydratedPosts = await hydrateCommunityPosts(postRows, userId);
 
   return {
-    posts: postRows.map((row) => ({
-      id: row.id,
-      authorId: row.authorId,
-      authorName: `${row.authorFirstName} ${row.authorLastName}`.trim(),
-      authorImage: row.authorImage,
-      postType: row.postType,
-      topic: row.topic,
-      title: row.title,
-      body: row.body,
-      mediaUrl: row.mediaUrl,
-      mediaType:
-        row.mediaType === "image" ||
-        row.mediaType === "video" ||
-        row.mediaType === "document"
-          ? row.mediaType
-          : null,
-      externalLink: row.externalLink,
-      likesCount: row.likesCount,
-      commentsCount: row.commentsCount,
-      viewerHasLiked: likedSet.has(row.id),
-      comments: commentsByPost.get(row.id) ?? [],
-      createdAt: row.createdAt.toISOString(),
-    })),
+    posts: hydratedPosts,
     videos: reelRows.map((r) => ({
       ...r,
       createdAt: r.createdAt.toISOString(),
@@ -299,5 +258,56 @@ export async function listUserPublishedContent(userId: string): Promise<{
       ...a,
       createdAt: a.createdAt.toISOString(),
     })),
+  };
+}
+
+export async function listViewerLikedAndSavedPosts(userId: string): Promise<{
+  likedPosts: CommunityPostItem[];
+  savedPosts: CommunityPostItem[];
+}> {
+  const db = getDb();
+
+  const [likedOrderRows, savedOrderRows] = await Promise.all([
+    db
+      .select({ postId: postLikes.postId, createdAt: postLikes.createdAt })
+      .from(postLikes)
+      .where(eq(postLikes.userId, userId))
+      .orderBy(desc(postLikes.createdAt))
+      .limit(60),
+    db
+      .select({ postId: postBookmarks.postId, createdAt: postBookmarks.createdAt })
+      .from(postBookmarks)
+      .where(eq(postBookmarks.userId, userId))
+      .orderBy(desc(postBookmarks.createdAt))
+      .limit(60),
+  ]);
+
+  const allIds = Array.from(
+    new Set([
+      ...likedOrderRows.map((r) => r.postId),
+      ...savedOrderRows.map((r) => r.postId),
+    ]),
+  );
+
+  if (allIds.length === 0) {
+    return { likedPosts: [], savedPosts: [] };
+  }
+
+  const rawRows = await db
+    .select(COMMUNITY_POST_SELECT)
+    .from(communityPosts)
+    .innerJoin(users, eq(communityPosts.authorId, users.id))
+    .where(and(eq(communityPosts.isPublished, true), inArray(communityPosts.id, allIds)));
+
+  const hydrated = await hydrateCommunityPosts(rawRows, userId);
+  const byId = new Map(hydrated.map((p) => [p.id, p]));
+
+  return {
+    likedPosts: likedOrderRows
+      .map((r) => byId.get(r.postId))
+      .filter((p): p is CommunityPostItem => Boolean(p)),
+    savedPosts: savedOrderRows
+      .map((r) => byId.get(r.postId))
+      .filter((p): p is CommunityPostItem => Boolean(p)),
   };
 }

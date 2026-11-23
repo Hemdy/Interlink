@@ -8,3 +8,4 @@ export * from "./workspace";
 export * from "./governance";
 export * from "./content";
 export * from "./monetization";
+export * from "./groups";

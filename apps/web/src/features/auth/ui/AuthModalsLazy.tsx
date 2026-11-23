@@ -110,10 +110,12 @@ export default function AuthModalsLazy({
         kind: "success",
         title: "Account created",
         description:
-          "Welcome to Interlink! You can customize your profile anytime from your dashboard.",
+          role === "mentor"
+            ? "Welcome to Interlink! Let's personalize your mentor goals and matching preferences."
+            : "Welcome to Interlink! You can customize your profile anytime from your dashboard.",
       });
       closeAuthModal();
-      resetClientSessionAndNavigate("/dashboard");
+      resetClientSessionAndNavigate(role === "mentor" ? "/onboarding" : "/dashboard");
     } catch {
       setError("Network error while creating your account.");
     } finally {

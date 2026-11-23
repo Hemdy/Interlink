@@ -181,7 +181,7 @@ function FeedCardActionBar({
   return (
     <div
       data-post-actions="true"
-      className="flex flex-wrap items-center justify-between gap-2 bg-[#0d2117] px-4 py-2.5 text-emerald-100/80"
+      className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.08] bg-[#0d2117]/90 px-4 py-3 text-emerald-100/85 sm:px-5"
     >
       <div className="flex items-center gap-4">
         <button
@@ -786,6 +786,36 @@ export function PWAHomeFeedClient({
     }
   }
 
+  async function toggleCommunityPostBookmark(postId: string) {
+    const previous = livePosts;
+    let nextSavedState = false;
+    setLivePosts((prev) =>
+      prev.map((p) => {
+        if (p.id !== postId) return p;
+        nextSavedState = !p.viewerHasBookmarked;
+        return { ...p, viewerHasBookmarked: nextSavedState };
+      }),
+    );
+
+    try {
+      const res = await fetch(`/api/v1/posts/${postId}/bookmark`, { method: "POST" });
+      const json = (await res.json()) as { data?: { bookmarked: boolean } };
+      if (!res.ok || !json.data) throw new Error("Failed");
+
+      const persisted = json.data.bookmarked;
+      setLivePosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, viewerHasBookmarked: persisted } : p)),
+      );
+      pushToast({
+        kind: "info",
+        title: persisted ? "Post saved to your profile" : "Removed from saved posts",
+      });
+    } catch {
+      setLivePosts(previous);
+      pushToast({ kind: "error", title: "Could not update saved post" });
+    }
+  }
+
   async function submitCommunityPostComment(
     postId: string,
     feedKey: string,
@@ -1139,7 +1169,7 @@ export function PWAHomeFeedClient({
           </button>
         </div>
       ) : (
-        <div className="space-y-5 sm:space-y-6">
+        <div className="space-y-6 sm:space-y-7">
           {displayedItems.map((entry, idx) => {
             const isLiked = Boolean(likedIds[entry.feedKey]);
             const isBookmarked = Boolean(bookmarkedIds[entry.feedKey]);
@@ -1197,27 +1227,10 @@ export function PWAHomeFeedClient({
                     return (
                       <article
                         id={`post-${post.id}`}
-                        className={`-mx-4 overflow-hidden bg-[#07130d] shadow-[0_22px_50px_rgba(0,0,0,0.45)] sm:mx-auto sm:max-w-[460px] sm:rounded-3xl ${
+                        className={`-mx-4 overflow-hidden bg-[#07130d] shadow-[0_22px_50px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.07] sm:mx-auto sm:max-w-[460px] sm:rounded-3xl ${
                           isHighlighted ? "ring-2 ring-emerald-400/70" : ""
                         }`}
                       >
-                        <FeedCardActionBar
-                          liked={post.viewerHasLiked}
-                          likesCount={post.likesCount}
-                          commentsCount={postComments.length}
-                          bookmarked={isBookmarked}
-                          onLike={() => void toggleCommunityPostLike(post.id)}
-                          onComment={() => setCommentModalInstanceKey(entry.instanceKey)}
-                          onBookmark={() => toggleBookmark(entry.feedKey)}
-                          onShare={() =>
-                            handleShare(post.title || post.authorName, `/dashboard?post=${post.id}`)
-                          }
-                          likeLabel="Like reel"
-                          commentLabel="Comment on reel"
-                          bookmarkLabel="Save reel"
-                          shareLabel="Share reel"
-                        />
-
                         <div
                           ref={(el) => registerContainer(entry.instanceKey, el)}
                           className="relative h-[calc(100dvh-148px)] min-h-[520px] max-h-[820px] w-full overflow-hidden bg-[#07130d] sm:h-[min(82dvh,760px)]"
@@ -1301,6 +1314,23 @@ export function PWAHomeFeedClient({
                             </p>
                           </div>
                         </div>
+
+                        <FeedCardActionBar
+                          liked={post.viewerHasLiked}
+                          likesCount={post.likesCount}
+                          commentsCount={postComments.length}
+                          bookmarked={post.viewerHasBookmarked}
+                          onLike={() => void toggleCommunityPostLike(post.id)}
+                          onComment={() => setCommentModalInstanceKey(entry.instanceKey)}
+                          onBookmark={() => void toggleCommunityPostBookmark(post.id)}
+                          onShare={() =>
+                            handleShare(post.title || post.authorName, `/dashboard?post=${post.id}`)
+                          }
+                          likeLabel="Like reel"
+                          commentLabel="Comment on reel"
+                          bookmarkLabel="Save reel"
+                          shareLabel="Share reel"
+                        />
                       </article>
                     );
                   }
@@ -1308,29 +1338,11 @@ export function PWAHomeFeedClient({
                   return (
                     <article
                       id={`post-${post.id}`}
-                      className={`overflow-hidden rounded-3xl bg-[#10261b] shadow-[0_14px_34px_rgba(0,0,0,0.32)] transition-colors hover:bg-[#132c1f] ${
+                      className={`overflow-hidden rounded-3xl bg-[#10261b] shadow-[0_18px_42px_rgba(0,0,0,0.42)] ring-1 ring-white/[0.07] transition-colors hover:bg-[#132c1f] ${
                         isHighlighted ? "ring-2 ring-emerald-400/70" : ""
                       }`}
                     >
-                      <FeedCardActionBar
-                        liked={post.viewerHasLiked}
-                        likesCount={post.likesCount}
-                        commentsCount={post.commentsCount}
-                        bookmarked={isBookmarked}
-                        onLike={() => void toggleCommunityPostLike(post.id)}
-                        onComment={() =>
-                          setOpenCommentKey(commentsOpen ? null : entry.instanceKey)
-                        }
-                        onBookmark={() => toggleBookmark(entry.feedKey)}
-                        onShare={() =>
-                          handleShare(
-                            post.title || `Post by ${post.authorName}`,
-                            `/dashboard?post=${post.id}`,
-                          )
-                        }
-                      />
-
-                      <div className="p-5">
+                      <div className="p-5 sm:p-6">
                         <div className="flex items-start justify-between gap-3">
                         <div className="flex min-w-0 items-center gap-3">
                           <UserAvatar
@@ -1484,6 +1496,24 @@ export function PWAHomeFeedClient({
                       )}
                       </div>
 
+                      <FeedCardActionBar
+                        liked={post.viewerHasLiked}
+                        likesCount={post.likesCount}
+                        commentsCount={post.commentsCount}
+                        bookmarked={post.viewerHasBookmarked}
+                        onLike={() => void toggleCommunityPostLike(post.id)}
+                        onComment={() =>
+                          setOpenCommentKey(commentsOpen ? null : entry.instanceKey)
+                        }
+                        onBookmark={() => void toggleCommunityPostBookmark(post.id)}
+                        onShare={() =>
+                          handleShare(
+                            post.title || `Post by ${post.authorName}`,
+                            `/dashboard?post=${post.id}`,
+                          )
+                        }
+                      />
+
                       {commentsOpen && (
                         <div>
                           <CommentDrawer
@@ -1516,42 +1546,7 @@ export function PWAHomeFeedClient({
 
                 {/* 1. IMMERSIVE REEL CARD (TikTok / IG Reels Full-Screen Vertical Card) */}
                 {entry.kind === "reel" && (
-                  <article className="-mx-4 overflow-hidden bg-[#07130d] shadow-[0_22px_50px_rgba(0,0,0,0.45)] sm:mx-auto sm:max-w-[460px] sm:rounded-3xl">
-                    <FeedCardActionBar
-                      liked={isLiked}
-                      likesCount={likesCount}
-                      commentsCount={comments.length}
-                      bookmarked={isBookmarked}
-                      onLike={() => toggleLike(entry.feedKey)}
-                      onComment={() => setCommentModalInstanceKey(entry.instanceKey)}
-                      onBookmark={() => toggleBookmark(entry.feedKey)}
-                      onShare={() => handleShare(entry.reel.title, "/learn")}
-                      likeLabel="Like reel"
-                      commentLabel="Comment on reel"
-                      bookmarkLabel="Save reel"
-                      shareLabel="Share reel"
-                      trailing={
-                        <>
-                          <Link
-                            href={entry.reel.mentorId ? `/mentors/${entry.reel.mentorId}` : "/mentors"}
-                            className="rounded-full bg-interlink-forest/90 px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-interlink-forest"
-                          >
-                            {entry.reel.mentorId ? "View Mentor" : "Browse Mentors"}
-                          </Link>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setVideoError(false);
-                              setActiveReel(entry.reel);
-                            }}
-                            className="rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20"
-                          >
-                            Takeaway
-                          </button>
-                        </>
-                      }
-                    />
-
+                  <article className="-mx-4 overflow-hidden bg-[#07130d] shadow-[0_22px_50px_rgba(0,0,0,0.45)] ring-1 ring-white/[0.07] sm:mx-auto sm:max-w-[460px] sm:rounded-3xl">
                     <div
                       ref={(el) => registerContainer(entry.instanceKey, el)}
                       className="relative h-[calc(100dvh-148px)] min-h-[520px] max-h-[820px] w-full overflow-hidden bg-[#07130d] sm:h-[min(82dvh,760px)]"
@@ -1638,6 +1633,41 @@ export function PWAHomeFeedClient({
                         </p>
                       </div>
                     </div>
+
+                    <FeedCardActionBar
+                      liked={isLiked}
+                      likesCount={likesCount}
+                      commentsCount={comments.length}
+                      bookmarked={isBookmarked}
+                      onLike={() => toggleLike(entry.feedKey)}
+                      onComment={() => setCommentModalInstanceKey(entry.instanceKey)}
+                      onBookmark={() => toggleBookmark(entry.feedKey)}
+                      onShare={() => handleShare(entry.reel.title, "/learn")}
+                      likeLabel="Like reel"
+                      commentLabel="Comment on reel"
+                      bookmarkLabel="Save reel"
+                      shareLabel="Share reel"
+                      trailing={
+                        <>
+                          <Link
+                            href={entry.reel.mentorId ? `/mentors/${entry.reel.mentorId}` : "/mentors"}
+                            className="rounded-full bg-interlink-forest/90 px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-interlink-forest"
+                          >
+                            {entry.reel.mentorId ? "View Mentor" : "Browse Mentors"}
+                          </Link>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVideoError(false);
+                              setActiveReel(entry.reel);
+                            }}
+                            className="rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20"
+                          >
+                            Takeaway
+                          </button>
+                        </>
+                      }
+                    />
                   </article>
                 )}
 
@@ -1649,46 +1679,9 @@ export function PWAHomeFeedClient({
                     entry.mentor.activeMenteeCount >= entry.mentor.maximumMentees;
 
                   return (
-                    <article className="overflow-hidden rounded-3xl bg-[#10261b] shadow-[0_14px_34px_rgba(0,0,0,0.32)] transition-colors hover:bg-[#132c1f]">
-                      <FeedCardActionBar
-                        liked={isLiked}
-                        likesCount={likesCount}
-                        commentsCount={comments.length}
-                        bookmarked={isBookmarked}
-                        onLike={() => toggleLike(entry.feedKey)}
-                        onComment={() =>
-                          setOpenCommentKey(commentsOpen ? null : entry.instanceKey)
-                        }
-                        onBookmark={() => toggleBookmark(entry.feedKey)}
-                        onShare={() =>
-                          handleShare(
-                            `${entry.mentor.firstName} ${entry.mentor.lastName} on Interlink`,
-                            `/mentors/${entry.mentor.userId}`,
-                          )
-                        }
-                        likeLabel="Like mentor card"
-                        commentLabel="Discuss mentor"
-                        shareLabel="Share mentor profile"
-                        trailing={
-                          <>
-                            <Link
-                              href={`/mentors/${entry.mentor.userId}`}
-                              className="rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20"
-                            >
-                              Profile
-                            </Link>
-                            <Link
-                              href={`/mentors/${entry.mentor.userId}#request`}
-                              className="rounded-full bg-interlink-forest px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-interlink-forest-hover"
-                            >
-                              Connect
-                            </Link>
-                          </>
-                        }
-                      />
-
+                    <article className="overflow-hidden rounded-3xl bg-[#10261b] shadow-[0_18px_42px_rgba(0,0,0,0.42)] ring-1 ring-white/[0.07] transition-colors hover:bg-[#132c1f]">
                       {/* Post Header */}
-                      <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                      <div className="flex items-center justify-between gap-3 px-5 py-4">
                         <Link
                           href={`/mentors/${entry.mentor.userId}`}
                           className="flex min-w-0 items-center gap-3"
@@ -1767,6 +1760,43 @@ export function PWAHomeFeedClient({
                         )}
                       </div>
 
+                      <FeedCardActionBar
+                        liked={isLiked}
+                        likesCount={likesCount}
+                        commentsCount={comments.length}
+                        bookmarked={isBookmarked}
+                        onLike={() => toggleLike(entry.feedKey)}
+                        onComment={() =>
+                          setOpenCommentKey(commentsOpen ? null : entry.instanceKey)
+                        }
+                        onBookmark={() => toggleBookmark(entry.feedKey)}
+                        onShare={() =>
+                          handleShare(
+                            `${entry.mentor.firstName} ${entry.mentor.lastName} on Interlink`,
+                            `/mentors/${entry.mentor.userId}`,
+                          )
+                        }
+                        likeLabel="Like mentor card"
+                        commentLabel="Discuss mentor"
+                        shareLabel="Share mentor profile"
+                        trailing={
+                          <>
+                            <Link
+                              href={`/mentors/${entry.mentor.userId}`}
+                              className="rounded-full bg-white/10 px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-white/20"
+                            >
+                              Profile
+                            </Link>
+                            <Link
+                              href={`/mentors/${entry.mentor.userId}#request`}
+                              className="rounded-full bg-interlink-forest px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-interlink-forest-hover"
+                            >
+                              Connect
+                            </Link>
+                          </>
+                        }
+                      />
+
                       {commentsOpen && (
                         <CommentDrawer
                           comments={comments}
@@ -1790,56 +1820,7 @@ export function PWAHomeFeedClient({
                   const hasMore = hasExtendedEventDetails(entry.event);
 
                   return (
-                    <article className="overflow-hidden rounded-3xl bg-[#10261b] shadow-[0_14px_34px_rgba(0,0,0,0.32)] transition-colors hover:bg-[#132c1f]">
-                      <FeedCardActionBar
-                        liked={isLiked}
-                        likesCount={likesCount}
-                        commentsCount={comments.length}
-                        bookmarked={isBookmarked}
-                        onLike={() => toggleLike(entry.feedKey)}
-                        onComment={() =>
-                          setOpenCommentKey(commentsOpen ? null : entry.instanceKey)
-                        }
-                        onBookmark={() => toggleBookmark(entry.feedKey)}
-                        onShare={() => handleShare(entry.event.title, "/learn")}
-                        likeLabel="Like event"
-                        commentLabel="Comment on event"
-                        shareLabel="Share event"
-                        trailing={
-                          isRegistered ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/15 px-3 py-1 text-[11px] font-semibold text-emerald-300">
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Reserved
-                            </span>
-                          ) : hasMore ? (
-                            <Link
-                              href={`/events/${entry.event.id}`}
-                              className="rounded-full bg-interlink-forest px-3.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-interlink-forest-hover"
-                            >
-                              View Details
-                            </Link>
-                          ) : entry.event.ctaUrl ? (
-                            <Link
-                              href={entry.event.ctaUrl}
-                              className="rounded-full bg-interlink-forest px-3.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-interlink-forest-hover"
-                            >
-                              {entry.event.ctaLabel}
-                            </Link>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRsvpError(null);
-                                setRsvpTarget(entry.event);
-                              }}
-                              className="rounded-full bg-interlink-forest px-3.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-interlink-forest-hover"
-                            >
-                              {entry.event.ctaLabel}
-                            </button>
-                          )
-                        }
-                      />
-
+                    <article className="overflow-hidden rounded-3xl bg-[#10261b] shadow-[0_18px_42px_rgba(0,0,0,0.42)] ring-1 ring-white/[0.07] transition-colors hover:bg-[#132c1f]">
                       {hasMore ? (
                         <Link href={`/events/${entry.event.id}`} className="group block">
                           <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#0a1911]">
@@ -1921,6 +1902,55 @@ export function PWAHomeFeedClient({
                           {entry.event.summary}
                         </p>
                       </div>
+
+                      <FeedCardActionBar
+                        liked={isLiked}
+                        likesCount={likesCount}
+                        commentsCount={comments.length}
+                        bookmarked={isBookmarked}
+                        onLike={() => toggleLike(entry.feedKey)}
+                        onComment={() =>
+                          setOpenCommentKey(commentsOpen ? null : entry.instanceKey)
+                        }
+                        onBookmark={() => toggleBookmark(entry.feedKey)}
+                        onShare={() => handleShare(entry.event.title, "/learn")}
+                        likeLabel="Like event"
+                        commentLabel="Comment on event"
+                        shareLabel="Share event"
+                        trailing={
+                          isRegistered ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400/15 px-3 py-1 text-[11px] font-semibold text-emerald-300">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Reserved
+                            </span>
+                          ) : hasMore ? (
+                            <Link
+                              href={`/events/${entry.event.id}`}
+                              className="rounded-full bg-interlink-forest px-3.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-interlink-forest-hover"
+                            >
+                              View Details
+                            </Link>
+                          ) : entry.event.ctaUrl ? (
+                            <Link
+                              href={entry.event.ctaUrl}
+                              className="rounded-full bg-interlink-forest px-3.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-interlink-forest-hover"
+                            >
+                              {entry.event.ctaLabel}
+                            </Link>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRsvpError(null);
+                                setRsvpTarget(entry.event);
+                              }}
+                              className="rounded-full bg-interlink-forest px-3.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-interlink-forest-hover"
+                            >
+                              {entry.event.ctaLabel}
+                            </button>
+                          )
+                        }
+                      />
 
                       {commentsOpen && (
                         <CommentDrawer
@@ -2038,29 +2068,8 @@ export function PWAHomeFeedClient({
 
                 {/* 7. COMMUNITY POST / DISCUSSION CARD (X / Threads Style) */}
                 {entry.kind === "post" && (
-                  <article className="overflow-hidden rounded-3xl bg-[#10261b] shadow-[0_14px_34px_rgba(0,0,0,0.32)] transition-colors hover:bg-[#132c1f]">
-                    <FeedCardActionBar
-                      liked={isLiked}
-                      likesCount={likesCount}
-                      commentsCount={comments.length}
-                      bookmarked={isBookmarked}
-                      onLike={() => toggleLike(entry.feedKey)}
-                      onComment={() =>
-                        setOpenCommentKey(commentsOpen ? null : entry.instanceKey)
-                      }
-                      onBookmark={() => toggleBookmark(entry.feedKey)}
-                      onShare={() => handleShare(entry.post.title, entry.post.href)}
-                      trailing={
-                        <Link
-                          href={entry.post.href}
-                          className="rounded-full bg-emerald-400/15 px-3 py-1 text-[11px] font-semibold text-emerald-300 transition-colors hover:bg-interlink-forest hover:text-white"
-                        >
-                          {entry.post.ctaLabel} &rarr;
-                        </Link>
-                      }
-                    />
-
-                    <div className="p-5">
+                  <article className="overflow-hidden rounded-3xl bg-[#10261b] shadow-[0_18px_42px_rgba(0,0,0,0.42)] ring-1 ring-white/[0.07] transition-colors hover:bg-[#132c1f]">
+                    <div className="p-5 sm:p-6">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2.5">
                           <div className="flex h-9 w-9 items-center justify-center rounded-full bg-emerald-400/15 text-emerald-300">
@@ -2085,6 +2094,27 @@ export function PWAHomeFeedClient({
                         {entry.post.body}
                       </p>
                     </div>
+
+                    <FeedCardActionBar
+                      liked={isLiked}
+                      likesCount={likesCount}
+                      commentsCount={comments.length}
+                      bookmarked={isBookmarked}
+                      onLike={() => toggleLike(entry.feedKey)}
+                      onComment={() =>
+                        setOpenCommentKey(commentsOpen ? null : entry.instanceKey)
+                      }
+                      onBookmark={() => toggleBookmark(entry.feedKey)}
+                      onShare={() => handleShare(entry.post.title, entry.post.href)}
+                      trailing={
+                        <Link
+                          href={entry.post.href}
+                          className="rounded-full bg-emerald-400/15 px-3 py-1 text-[11px] font-semibold text-emerald-300 transition-colors hover:bg-interlink-forest hover:text-white"
+                        >
+                          {entry.post.ctaLabel} &rarr;
+                        </Link>
+                      }
+                    />
 
                     {commentsOpen && (
                       <CommentDrawer

@@ -48,6 +48,11 @@ const getCachedPublicMentorCatalog = unstable_cache(
           yearsOfExperience: mentorProfiles.yearsOfExperience,
           biography: mentorProfiles.biography,
           expertiseAreas: mentorProfiles.expertiseAreas,
+          mentorshipInterests: mentorProfiles.mentorshipInterests,
+          mentorshipApproach: mentorProfiles.mentorshipApproach,
+          mentorshipGoals: mentorProfiles.mentorshipGoals,
+          targetMenteeTypes: mentorProfiles.targetMenteeTypes,
+          expectedMenteeOutcomes: mentorProfiles.expectedMenteeOutcomes,
           languages: mentorProfiles.languages,
           availabilityStatus: mentorProfiles.availabilityStatus,
           verificationStatus: mentorProfiles.verificationStatus,
@@ -91,7 +96,7 @@ const getCachedPublicMentorCatalog = unstable_cache(
     };
   },
   ["public-mentors-catalog"],
-  { revalidate: 60 },
+  { revalidate: 60, tags: ["public-mentors-catalog"] },
 );
 
 export async function listPublicMentors(filters: MentorDirectoryFilters = {}): Promise<{
@@ -202,6 +207,11 @@ export async function listPublicMentors(filters: MentorDirectoryFilters = {}): P
       yearsOfExperience: row.yearsOfExperience,
       biography: row.biography,
       expertiseTags: row.expertiseAreas,
+      mentorshipInterests: row.mentorshipInterests,
+      mentorshipApproach: row.mentorshipApproach,
+      mentorshipGoals: row.mentorshipGoals,
+      targetMenteeTypes: row.targetMenteeTypes,
+      expectedMenteeOutcomes: row.expectedMenteeOutcomes,
       languages: row.languages,
       availabilityStatus: row.availabilityStatus,
       verificationStatus: row.verificationStatus,
@@ -219,10 +229,40 @@ export async function listPublicMentors(filters: MentorDirectoryFilters = {}): P
       isSaved: savedSet.has(row.userId),
     }));
 
+  if (viewerId) {
+    const [mentee] = await db
+      .select()
+      .from(menteeProfiles)
+      .where(eq(menteeProfiles.userId, viewerId))
+      .limit(1);
+
+    if (mentee) {
+      for (const item of filtered) {
+        const { score, reasons } = scoreMentorCompatibility(item, {
+          industryInterestId: mentee.industryInterestId,
+          careerInterests: mentee.careerInterests,
+          skillsToDevelop: mentee.skillsToDevelop,
+          careerAspirations: mentee.careerAspirations,
+          currentChallenges: mentee.currentChallenges,
+          mentorshipExpectations: mentee.mentorshipExpectations,
+          learningObjectives: mentee.learningObjectives,
+          currentOccupation: mentee.currentOccupation,
+          education: mentee.education,
+          preferredLanguage: mentee.preferredLanguage,
+          sessionPreference: mentee.sessionPreference,
+        });
+        item.matchScore = score;
+        item.matchReasons = reasons;
+      }
+    }
+  }
+
   if (filters.sort === "experience") {
     filtered.sort((a, b) => b.yearsOfExperience - a.yearsOfExperience);
   } else if (filters.sort === "newest") {
     filtered.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  } else if (viewerId && (!filters.sort || filters.sort === "relevant")) {
+    filtered.sort((a, b) => (b.matchScore ?? 0) - (a.matchScore ?? 0));
   }
 
   const total = filtered.length;
@@ -295,6 +335,11 @@ export async function getRecommendedMentorsForUser(
             careerInterests: mentee.careerInterests,
             skillsToDevelop: mentee.skillsToDevelop,
             careerAspirations: mentee.careerAspirations,
+            currentChallenges: mentee.currentChallenges,
+            mentorshipExpectations: mentee.mentorshipExpectations,
+            learningObjectives: mentee.learningObjectives,
+            currentOccupation: mentee.currentOccupation,
+            education: mentee.education,
             preferredLanguage: mentee.preferredLanguage,
             sessionPreference: mentee.sessionPreference,
           }
@@ -337,6 +382,9 @@ export async function getMentorPublicDetail(mentorUserId: string, viewerUserId?:
       linkedinUrl: mentorProfiles.linkedinUrl,
       portfolioUrl: mentorProfiles.portfolioUrl,
       mentorshipApproach: mentorProfiles.mentorshipApproach,
+      mentorshipGoals: mentorProfiles.mentorshipGoals,
+      targetMenteeTypes: mentorProfiles.targetMenteeTypes,
+      expectedMenteeOutcomes: mentorProfiles.expectedMenteeOutcomes,
       sessionPreference: mentorProfiles.sessionPreference,
       availabilityStatus: mentorProfiles.availabilityStatus,
       maximumMentees: mentorProfiles.maximumMentees,

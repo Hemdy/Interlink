@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { formatDate } from "@interlink/utils";
@@ -8,6 +8,7 @@ import { ArrowLeft, ChevronRight, Search } from "lucide-react";
 import { EmptyState } from "@/components/ui/Feedback";
 import { useToast } from "@/components/ui/ToastProvider";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { useDirectCall } from "@/features/calling/DirectCallProvider";
 import {
   ConversationChatPanel,
   type ChatMessageItem,
@@ -49,6 +50,8 @@ export function MessagesHubClient({
   const [focusedView, setFocusedView] = useState(focusedChatMode);
   const [loadingConvId, setLoadingConvId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
+  const directCall = useDirectCall();
+  const callEndedVersion = directCall?.onCallEndedEventVersion ?? 0;
 
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -66,6 +69,29 @@ export function MessagesHubClient({
     () => threads.find((t) => t.conversationId === selectedId) ?? threads[0] ?? null,
     [selectedId, threads],
   );
+
+  useEffect(() => {
+    if (!callEndedVersion || !activeThread?.conversationId) return;
+    const convId = activeThread.conversationId;
+    void fetch(`/api/v1/conversations/${convId}/messages`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json: { data?: { messages: ChatMessageItem[] } } | null) => {
+        const msgs = json?.data?.messages;
+        if (!msgs) return;
+        setMessagesByConv((prev) => ({ ...prev, [convId]: msgs }));
+        const latest = msgs[msgs.length - 1] ?? null;
+        if (latest) {
+          setThreads((prev) =>
+            prev.map((t) =>
+              t.conversationId === convId
+                ? { ...t, lastMessage: latest, updatedAt: latest.createdAt }
+                : t,
+            ),
+          );
+        }
+      })
+      .catch(() => undefined);
+  }, [callEndedVersion, activeThread?.conversationId]);
 
   async function selectThread(conversationId: string) {
     setSelectedId(conversationId);
@@ -197,9 +223,9 @@ export function MessagesHubClient({
           className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_12%_18%,rgba(200,159,93,0.12),transparent_48%),radial-gradient(circle_at_88%_78%,rgba(59,104,70,0.08),transparent_54%)] dark:bg-[radial-gradient(circle_at_12%_18%,rgba(200,159,93,0.08),transparent_48%),radial-gradient(circle_at_85%_80%,rgba(20,29,25,0.72),transparent_62%)]"
         />
         <Link
-          href="/dashboard"
-          aria-label="Back to home"
-          className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-10 inline-flex h-9 w-9 items-center justify-center rounded-full bg-interlink-ink/[0.06] text-interlink-ink transition-colors hover:bg-interlink-ink/[0.12] dark:bg-white/[0.08] dark:text-white/90 dark:hover:bg-white/[0.15] lg:hidden"
+          href="/mentorships"
+          aria-label="Back to mentorships"
+          className="absolute left-4 top-[max(1rem,env(safe-area-inset-top))] z-10 inline-flex h-9 w-9 items-center justify-center rounded-full bg-interlink-ink/[0.06] text-interlink-ink transition-colors hover:bg-interlink-ink/[0.12] dark:bg-white/[0.08] dark:text-white/90 dark:hover:bg-white/[0.15]"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
         </Link>
@@ -239,9 +265,9 @@ export function MessagesHubClient({
           <div className="flex items-center justify-between gap-2 pb-3">
             <div className="flex min-w-0 items-center gap-2.5">
               <Link
-                href="/dashboard"
-                aria-label="Back to home"
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-interlink-ink/[0.06] text-interlink-ink transition-colors hover:bg-interlink-ink/[0.12] dark:bg-white/[0.08] dark:text-white/90 dark:hover:bg-white/[0.15] lg:hidden"
+                href="/mentorships"
+                aria-label="Back to mentorships"
+                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-interlink-ink/[0.06] text-interlink-ink transition-colors hover:bg-interlink-ink/[0.12] dark:bg-white/[0.08] dark:text-white/90 dark:hover:bg-white/[0.15]"
               >
                 <ArrowLeft className="h-4 w-4" aria-hidden="true" />
               </Link>
@@ -367,7 +393,11 @@ export function MessagesHubClient({
               if (focusedView) {
                 setFocusedView(false);
                 setMobileChatOpen(false);
-                router.back();
+                if (typeof window !== "undefined") {
+                  window.history.replaceState(null, "", "/messages");
+                } else {
+                  router.replace("/messages");
+                }
               } else {
                 setMobileChatOpen(false);
               }

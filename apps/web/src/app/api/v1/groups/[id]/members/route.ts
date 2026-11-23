@@ -1,0 +1,96 @@
+import { and, eq } from "drizzle-orm";
+import { getDb, mentorshipGroupMembers, mentorshipGroups } from "@interlink/database";
+import { uuidSchema } from "@interlink/validation";
+import { apiError, ensureDatabaseConfigured, handleRouteError, ok } from "@/lib/api/http";
+import { getCurrentUser } from "@/lib/auth/session";
+import { createNotification } from "@/lib/notifications/service";
+
+export async function POST(
+  _request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  try {
+    const dbGuard = ensureDatabaseConfigured();
+    if (dbGuard) return dbGuard;
+
+    const user = await getCurrentUser();
+    if (!user) return apiError("Authentication required.", 401);
+
+    const { id } = await context.params;
+    if (!uuidSchema.safeParse(id).success) return apiError("Invalid group ID.", 400);
+
+    const db = getDb();
+    const [group] = await db
+      .select()
+      .from(mentorshipGroups)
+      .where(eq(mentorshipGroups.id, id))
+      .limit(1);
+
+    if (!group) return apiError("Group not found.", 404);
+    if (!group.isDiscoverable && group.mentorId !== user.id) {
+      return apiError("This group requires a direct invitation link.", 403);
+    }
+
+    const [existing] = await db
+      .select()
+      .from(mentorshipGroupMembers)
+      .where(
+        and(
+          eq(mentorshipGroupMembers.groupId, id),
+          eq(mentorshipGroupMembers.userId, user.id),
+        ),
+      )
+      .limit(1);
+
+    if (existing) {
+      return ok({ status: existing.status, groupId: id });
+    }
+
+    const activeMembers = await db
+      .select({ id: mentorshipGroupMembers.id })
+      .from(mentorshipGroupMembers)
+      .where(
+        and(
+          eq(mentorshipGroupMembers.groupId, id),
+          eq(mentorshipGroupMembers.status, "active"),
+        ),
+      );
+
+    if (activeMembers.length >= group.maxMembers) {
+      return apiError("This mentorship group is full.", 409);
+    }
+
+    const nextStatus = group.requireApproval ? "pending" : "active";
+
+    await db.insert(mentorshipGroupMembers).values({
+      groupId: id,
+      userId: user.id,
+      role: "member",
+      status: nextStatus,
+    });
+
+    await db
+      .update(mentorshipGroups)
+      .set({ updatedAt: new Date() })
+      .where(eq(mentorshipGroups.id, id));
+
+    await createNotification({
+      userId: group.mentorId,
+      type: nextStatus === "pending" ? "request_received" : "request_accepted",
+      title:
+        nextStatus === "pending"
+          ? `${user.firstName} requested to join ${group.name}`
+          : `${user.firstName} joined ${group.name}`,
+      message:
+        nextStatus === "pending"
+          ? "Review and accept pending group requests in your room."
+          : "A new mentee joined your mentorship group.",
+      relatedEntityId: group.id,
+      actionUrl: `/groups/${group.id}`,
+    });
+
+    return ok({ status: nextStatus, groupId: id });
+  } catch (error) {
+    return handleRouteError("groups/[id]/members/POST", error);
+  }
+}

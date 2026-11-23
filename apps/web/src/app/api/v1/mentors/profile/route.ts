@@ -1,3 +1,4 @@
+import { revalidateTag } from "next/cache";
 import { eq } from "drizzle-orm";
 import {
   getDb,
@@ -59,6 +60,9 @@ async function upsertMentorProfile(request: Request) {
     expertiseAreas: data.expertiseAreas,
     languages: data.languages,
     mentorshipApproach: data.mentorshipApproach ?? null,
+    mentorshipGoals: data.mentorshipGoals ?? null,
+    targetMenteeTypes: data.targetMenteeTypes ?? [],
+    expectedMenteeOutcomes: data.expectedMenteeOutcomes ?? null,
     qualifications: data.qualifications ?? null,
   });
 
@@ -85,6 +89,9 @@ async function upsertMentorProfile(request: Request) {
     linkedinUrl: data.linkedinUrl || null,
     portfolioUrl: data.portfolioUrl || null,
     mentorshipApproach: data.mentorshipApproach || null,
+    mentorshipGoals: data.mentorshipGoals || null,
+    targetMenteeTypes: data.targetMenteeTypes ?? [],
+    expectedMenteeOutcomes: data.expectedMenteeOutcomes || null,
     sessionPreference: data.sessionPreference,
     availabilityStatus: data.availabilityStatus,
     maximumMentees: data.maximumMentees,
@@ -130,6 +137,8 @@ async function upsertMentorProfile(request: Request) {
     entityId: saved?.id ?? null,
     metadata: { profileCompletion, onboardingCompleted },
   });
+
+  revalidateTag("public-mentors-catalog", { expire: 0 });
 
   return ok({ profile: saved });
 }

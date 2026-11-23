@@ -1,8 +1,22 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb, notifications } from "@interlink/database";
 import { uuidSchema } from "@interlink/validation";
-import { apiError, ensureDatabaseConfigured, ok } from "@/lib/api/http";
+import { z } from "zod";
+import { apiError, ensureDatabaseConfigured, ok, parseBody } from "@/lib/api/http";
 import { getCurrentUser } from "@/lib/auth/session";
+import { getUnreadNotificationCount } from "@/lib/notifications/unread";
+
+const patchNotificationsSchema = z.object({
+  notificationId: uuidSchema.optional(),
+  notificationIds: z.array(uuidSchema).min(1).max(100).optional(),
+  markAllRead: z.boolean().optional(),
+  isRead: z.boolean().optional(),
+});
+
+const deleteNotificationsSchema = z.object({
+  notificationId: uuidSchema.optional(),
+  notificationIds: z.array(uuidSchema).min(1).max(100).optional(),
+});
 
 export async function GET() {
   const dbGuard = ensureDatabaseConfigured();
@@ -28,29 +42,71 @@ export async function PATCH(request: Request) {
   const user = await getCurrentUser();
   if (!user) return apiError("Authentication required.", 401);
 
-  const body = (await request.json().catch(() => ({}))) as {
-    notificationId?: string;
-    markAllRead?: boolean;
-  };
+  const parsed = await parseBody(request, patchNotificationsSchema);
+  if (parsed.error) return parsed.error;
 
+  const { notificationId, notificationIds, markAllRead, isRead } = parsed.data;
+  const targetIsRead = typeof isRead === "boolean" ? isRead : true;
   const db = getDb();
-  if (body.markAllRead) {
+
+  if (markAllRead) {
     await db
       .update(notifications)
       .set({ isRead: true })
       .where(eq(notifications.userId, user.id));
-    return ok({ updated: true });
+    const unreadCount = await getUnreadNotificationCount(user.id);
+    return ok({ updated: true, unreadCount });
   }
 
-  if (body.notificationId && uuidSchema.safeParse(body.notificationId).success) {
+  if (notificationIds && notificationIds.length > 0) {
     await db
       .update(notifications)
-      .set({ isRead: true })
-      .where(
-        and(eq(notifications.id, body.notificationId), eq(notifications.userId, user.id)),
-      );
-    return ok({ updated: true });
+      .set({ isRead: targetIsRead })
+      .where(and(eq(notifications.userId, user.id), inArray(notifications.id, notificationIds)));
+    const unreadCount = await getUnreadNotificationCount(user.id);
+    return ok({ updated: true, unreadCount });
   }
 
-  return apiError("Specify notificationId or markAllRead: true.", 400);
+  if (notificationId) {
+    await db
+      .update(notifications)
+      .set({ isRead: targetIsRead })
+      .where(and(eq(notifications.id, notificationId), eq(notifications.userId, user.id)));
+    const unreadCount = await getUnreadNotificationCount(user.id);
+    return ok({ updated: true, unreadCount });
+  }
+
+  return apiError("Specify notificationId, notificationIds, or markAllRead: true.", 400);
+}
+
+export async function DELETE(request: Request) {
+  const dbGuard = ensureDatabaseConfigured();
+  if (dbGuard) return dbGuard;
+
+  const user = await getCurrentUser();
+  if (!user) return apiError("Authentication required.", 401);
+
+  const parsed = await parseBody(request, deleteNotificationsSchema);
+  if (parsed.error) return parsed.error;
+
+  const { notificationId, notificationIds } = parsed.data;
+  const db = getDb();
+
+  if (notificationIds && notificationIds.length > 0) {
+    await db
+      .delete(notifications)
+      .where(and(eq(notifications.userId, user.id), inArray(notifications.id, notificationIds)));
+    const unreadCount = await getUnreadNotificationCount(user.id);
+    return ok({ deleted: true, unreadCount });
+  }
+
+  if (notificationId) {
+    await db
+      .delete(notifications)
+      .where(and(eq(notifications.id, notificationId), eq(notifications.userId, user.id)));
+    const unreadCount = await getUnreadNotificationCount(user.id);
+    return ok({ deleted: true, unreadCount });
+  }
+
+  return apiError("Specify notificationId or notificationIds to delete.", 400);
 }

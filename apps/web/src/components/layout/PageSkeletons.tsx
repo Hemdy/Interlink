@@ -421,9 +421,9 @@ export function ProfileHubSkeleton() {
         </div>
       </div>
 
-      {/* 3 Content Tabs Skeleton (Posts, Videos, Articles) */}
-      <div className="grid grid-cols-3 gap-2 rounded-2xl bg-interlink-surface p-1.5 shadow-subtle">
-        {[0, 1, 2].map((i) => (
+      {/* 5 Content Tabs Skeleton (Posts, Videos, Articles, Liked, Saved) */}
+      <div className="grid grid-cols-5 gap-2 rounded-2xl bg-interlink-surface p-1.5 shadow-subtle">
+        {[0, 1, 2, 3, 4].map((i) => (
           <PulseBlock key={i} className="h-9 w-full rounded-xl" />
         ))}
       </div>

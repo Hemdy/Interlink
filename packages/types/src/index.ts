@@ -211,6 +211,11 @@ export interface PublicMentorSummary {
   yearsOfExperience: number;
   biography: string;
   expertiseTags: string[];
+  mentorshipInterests?: string[];
+  mentorshipApproach?: string | null;
+  mentorshipGoals?: string | null;
+  targetMenteeTypes?: string[];
+  expectedMenteeOutcomes?: string | null;
   languages: string[];
   availabilityStatus: AvailabilityStatus;
   verificationStatus: VerificationStatus;
@@ -262,4 +267,27 @@ export interface PlatformEventItem {
   isFeatured: boolean;
   registrationCount?: number;
   isRegistered?: boolean;
+}
+
+export interface MentorshipGroupSummary {
+  id: string;
+  mentorId: string;
+  mentorName: string;
+  mentorImage: string | null;
+  name: string;
+  description: string;
+  topic: string;
+  inviteCode?: string | null;
+  isDiscoverable: boolean;
+  requireApproval: boolean;
+  maxMembers: number;
+  activeMemberCount: number;
+  pendingMemberCount: number;
+  viewerRole: "admin" | "member" | null;
+  viewerStatus: "active" | "pending" | null;
+  activeCallRoomUrl: string | null;
+  activeCallTitle: string | null;
+  activeCallScheduledFor: string | null;
+  activeCallStartedAt: string | null;
+  updatedAt: string;
 }

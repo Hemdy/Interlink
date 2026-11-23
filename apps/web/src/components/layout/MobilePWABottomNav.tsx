@@ -140,6 +140,7 @@ export const MobilePWABottomNav = React.memo(function MobilePWABottomNav({
   const isMentorsActive =
     pathname === "/mentorships" ||
     pathname.startsWith("/mentorships/") ||
+    pathname.startsWith("/groups") ||
     pathname === "/requests";
   const isMessagesActive = pathname === "/messages";
   const isAccountActive =

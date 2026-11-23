@@ -48,6 +48,21 @@ export const postLikes = pgTable(
   (table) => [uniqueIndex("unique_post_like_user").on(table.postId, table.userId)],
 );
 
+export const postBookmarks = pgTable(
+  "post_bookmarks",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    postId: uuid("post_id")
+      .notNull()
+      .references(() => communityPosts.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [uniqueIndex("unique_post_bookmark_user").on(table.postId, table.userId)],
+);
+
 export const postComments = pgTable("post_comments", {
   id: uuid("id").defaultRandom().primaryKey(),
   postId: uuid("post_id")

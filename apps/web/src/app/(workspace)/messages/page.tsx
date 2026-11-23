@@ -1,18 +1,9 @@
 import { redirect } from "next/navigation";
-import { asc, desc, eq, inArray, or } from "drizzle-orm";
-import {
-  conversations,
-  getDb,
-  isDatabaseConfigured,
-  mentorships,
-  messages,
-  users,
-} from "@interlink/database";
-import {
-  MessagesHubClient,
-  type ConversationThreadSummary,
-} from "@/features/messaging/ui/MessagesHubClient";
+import { asc, eq } from "drizzle-orm";
+import { getDb, isDatabaseConfigured, messages } from "@interlink/database";
+import { MessagesHubClient } from "@/features/messaging/ui/MessagesHubClient";
 import type { ChatMessageItem } from "@/features/messaging/ui/ConversationChatPanel";
+import { listCanonicalUserThreads } from "@/features/messaging/infrastructure/conversationQueries";
 import { getCurrentUser } from "@/lib/auth/session";
 
 export default async function MessagesPage({
@@ -28,84 +19,17 @@ export default async function MessagesPage({
   const requestedMentorshipId = resolvedParams.mentorship?.trim() || "";
 
   const db = isDatabaseConfigured() ? getDb() : null;
+  const { threads, mentorshipToConversation } = await listCanonicalUserThreads(user.id);
 
-  const userMentorships = db
-    ? await db
-        .select()
-        .from(mentorships)
-        .where(or(eq(mentorships.mentorId, user.id), eq(mentorships.menteeId, user.id)))
-    : [];
-
-  const partnerIds = Array.from(
-    new Set(userMentorships.map((m) => (m.mentorId === user.id ? m.menteeId : m.mentorId))),
-  );
-
-  const [convRows, partners] = await Promise.all([
-    db && userMentorships.length > 0
-      ? db
-          .select()
-          .from(conversations)
-          .where(
-            inArray(
-              conversations.mentorshipId,
-              userMentorships.map((m) => m.id),
-            ),
-          )
-          .orderBy(desc(conversations.updatedAt))
-      : Promise.resolve([]),
-    db && partnerIds.length > 0
-      ? db
-          .select({
-            id: users.id,
-            firstName: users.firstName,
-            lastName: users.lastName,
-            profileImage: users.profileImage,
-          })
-          .from(users)
-          .where(inArray(users.id, partnerIds))
-      : Promise.resolve([]),
-  ]);
-
-  const partnerMap = new Map(partners.map((p) => [p.id, p]));
-  const mentorshipMap = new Map(userMentorships.map((m) => [m.id, m]));
-
-  const threads: ConversationThreadSummary[] = await Promise.all(
-    convRows.map(async (conv) => {
-      const m = mentorshipMap.get(conv.mentorshipId);
-      const partnerId = m ? (m.mentorId === user.id ? m.menteeId : m.mentorId) : "";
-      const [lastMessage] = db
-        ? await db
-            .select()
-            .from(messages)
-            .where(eq(messages.conversationId, conv.id))
-            .orderBy(desc(messages.createdAt))
-            .limit(1)
-        : [undefined];
-
-      return {
-        conversationId: conv.id,
-        mentorshipId: conv.mentorshipId,
-        mentorshipStatus: m?.status ?? "active",
-        updatedAt: conv.updatedAt.toISOString(),
-        partner: partnerMap.get(partnerId) ?? null,
-        lastMessage: lastMessage
-          ? {
-              id: lastMessage.id,
-              senderId: lastMessage.senderId,
-              replyToMessageId: lastMessage.replyToMessageId ?? null,
-              content: lastMessage.content,
-              attachmentUrl: lastMessage.attachmentUrl,
-              createdAt: lastMessage.createdAt.toISOString(),
-            }
-          : null,
-      };
-    }),
-  );
+  const mappedConvFromMentorship = requestedMentorshipId
+    ? mentorshipToConversation.get(requestedMentorshipId) ?? ""
+    : "";
 
   const matchedThread =
     threads.find(
       (t) =>
         (requestedChatId && t.conversationId === requestedChatId) ||
+        (mappedConvFromMentorship && t.conversationId === mappedConvFromMentorship) ||
         (requestedMentorshipId && t.mentorshipId === requestedMentorshipId),
     ) ?? threads[0];
 

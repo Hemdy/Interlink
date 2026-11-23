@@ -6,6 +6,7 @@ import {
   menteeProfiles,
   mentorProfiles,
 } from "@interlink/database";
+import { MentorOnboardingWizard } from "@/features/profiles/ui/MentorOnboardingWizard";
 import { ProfileEditorClient } from "@/features/profiles/ui/ProfileEditorClient";
 import { listActiveIndustries } from "@/features/discovery/infrastructure/mentorQueries";
 import { getCurrentUser } from "@/lib/auth/session";
@@ -38,6 +39,18 @@ export default async function OnboardingPage() {
           : Promise.resolve(null),
       ])
     : [[], null, null];
+
+  if (role === "mentor") {
+    return (
+      <MentorOnboardingWizard
+        industries={industryList}
+        initialMentor={initialMentor}
+        userFirstName={user.firstName}
+        userLastName={user.lastName}
+        initialProfileImage={user.profileImage}
+      />
+    );
+  }
 
   return (
     <ProfileEditorClient

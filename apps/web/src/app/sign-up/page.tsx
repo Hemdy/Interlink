@@ -76,9 +76,11 @@ function SignUpInner() {
         kind: "success",
         title: "Account created!",
         description:
-          "Welcome to Interlink! You can finish setting up your profile anytime from your dashboard.",
+          role === "mentor"
+            ? "Welcome to Interlink! Complete your quick mentor onboarding to unlock tailored mentee matches."
+            : "Welcome to Interlink! You can finish setting up your profile anytime from your dashboard.",
       });
-      resetClientSessionAndNavigate("/dashboard");
+      resetClientSessionAndNavigate(role === "mentor" ? "/onboarding" : "/dashboard");
     } catch {
       setError("Network error creating account.");
     } finally {

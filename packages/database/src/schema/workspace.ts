@@ -4,7 +4,7 @@ import {
   RESOURCE_TYPES,
   SESSION_STATUSES,
 } from "@interlink/types";
-import { pgEnum, pgTable, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
+import { integer, jsonb, pgEnum, pgTable, text, timestamp, uuid, varchar } from "drizzle-orm/pg-core";
 import { mentorships } from "./mentorships";
 import { sessionPreferenceEnum } from "./profiles";
 import { users } from "./users";
@@ -119,4 +119,44 @@ export const resources = pgTable("resources", {
     .notNull()
     .references(() => users.id, { onDelete: "cascade" }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export interface CallSdpPayload {
+  type: string;
+  sdp: string;
+}
+
+export interface CallIceCandidatePayload {
+  candidate: string;
+  sdpMid?: string | null;
+  sdpMLineIndex?: number | null;
+  usernameFragment?: string | null;
+}
+
+export const directCalls = pgTable("direct_calls", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  conversationId: uuid("conversation_id")
+    .notNull()
+    .references(() => conversations.id, { onDelete: "cascade" }),
+  mentorshipId: uuid("mentorship_id")
+    .notNull()
+    .references(() => mentorships.id, { onDelete: "cascade" }),
+  callerId: uuid("caller_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  calleeId: uuid("callee_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  callType: varchar("call_type", { length: 16 }).notNull(),
+  status: varchar("status", { length: 24 }).notNull().default("ringing"),
+  offerSdp: jsonb("offer_sdp").$type<CallSdpPayload | null>(),
+  answerSdp: jsonb("answer_sdp").$type<CallSdpPayload | null>(),
+  callerCandidates: jsonb("caller_candidates").$type<CallIceCandidatePayload[]>().notNull().default([]),
+  calleeCandidates: jsonb("callee_candidates").$type<CallIceCandidatePayload[]>().notNull().default([]),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+  answeredAt: timestamp("answered_at", { withTimezone: true }),
+  endedAt: timestamp("ended_at", { withTimezone: true }),
+  endedBy: uuid("ended_by").references(() => users.id, { onDelete: "set null" }),
+  durationSeconds: integer("duration_seconds"),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

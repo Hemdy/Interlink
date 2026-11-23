@@ -153,6 +153,9 @@ export const mentorProfileSchema = z
     linkedinUrl: z.string().trim().url().max(500).optional().nullable().or(z.literal("")),
     portfolioUrl: z.string().trim().url().max(500).optional().nullable().or(z.literal("")),
     mentorshipApproach: z.string().trim().max(2000).optional().nullable(),
+    mentorshipGoals: z.string().trim().max(2000).optional().nullable(),
+    targetMenteeTypes: z.array(z.string().trim().min(1).max(80)).max(15).default([]),
+    expectedMenteeOutcomes: z.string().trim().max(2000).optional().nullable(),
     sessionPreference: sessionPreferenceSchema.default("online"),
     availabilityStatus: availabilityStatusSchema.default("accepting"),
     maximumMentees: z.coerce.number().int().min(1).max(25).default(3),
@@ -436,4 +439,69 @@ export const updateNotificationPreferencesSchema = z.object({
       pushEnabled: z.boolean().default(true),
     }),
   ),
+});
+
+export const createGroupSchema = z.object({
+  name: z.string().trim().min(3, "Group name must be at least 3 characters.").max(140),
+  description: z.string().trim().min(10, "Describe your group purpose (min 10 characters).").max(1500),
+  topic: z.string().trim().min(2).max(80).default("Mentorship"),
+  isDiscoverable: z.boolean().default(true),
+  requireApproval: z.boolean().default(false),
+  maxMembers: z.coerce.number().int().min(2).max(200).default(25),
+});
+
+export const updateGroupSchema = z.object({
+  name: z.string().trim().min(3).max(140).optional(),
+  description: z.string().trim().min(10).max(1500).optional(),
+  topic: z.string().trim().min(2).max(80).optional(),
+  isDiscoverable: z.boolean().optional(),
+  requireApproval: z.boolean().optional(),
+  maxMembers: z.coerce.number().int().min(2).max(200).optional(),
+  regenerateInvite: z.boolean().optional(),
+  callAction: z.enum(["start", "schedule", "end"]).optional(),
+  callTitle: z.string().trim().min(2).max(160).optional().nullable(),
+  callRoomUrl: z.string().trim().url("Enter a valid meeting link URL.").max(800).optional().nullable().or(z.literal("")),
+  callScheduledFor: z.string().datetime().optional().nullable().or(z.literal("")),
+});
+
+export const sendGroupMessageSchema = z.object({
+  content: z.string().trim().min(1, "Message cannot be empty.").max(4000),
+  attachmentUrl: mediaReferenceSchema.optional().nullable().or(z.literal("")),
+  replyToMessageId: uuidSchema.optional().nullable(),
+});
+
+export const joinGroupByInviteSchema = z.object({
+  inviteCode: z.string().trim().min(4).max(64),
+});
+
+export const openConversationSchema = z
+  .object({
+    mentorshipId: uuidSchema.optional(),
+    partnerId: uuidSchema.optional(),
+  })
+  .refine((data) => Boolean(data.mentorshipId || data.partnerId), {
+    message: "Either mentorshipId or partnerId is required.",
+  });
+
+const callSdpSchema = z.object({
+  type: z.string().trim().min(1).max(32),
+  sdp: z.string().min(1).max(65000),
+});
+
+const callCandidateSchema = z.object({
+  candidate: z.string().max(4000),
+  sdpMid: z.string().max(120).optional().nullable(),
+  sdpMLineIndex: z.number().int().min(0).max(128).optional().nullable(),
+  usernameFragment: z.string().max(255).optional().nullable(),
+});
+
+export const startDirectCallSchema = z.object({
+  callType: z.enum(["audio", "video"]).default("audio"),
+  offerSdp: callSdpSchema.optional().nullable(),
+});
+
+export const updateDirectCallSchema = z.object({
+  action: z.enum(["offer", "answer", "candidate", "decline", "cancel", "end"]),
+  sdp: callSdpSchema.optional().nullable(),
+  candidate: callCandidateSchema.optional().nullable(),
 });

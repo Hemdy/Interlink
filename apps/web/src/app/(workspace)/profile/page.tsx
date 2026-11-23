@@ -12,7 +12,10 @@ import {
   users,
 } from "@interlink/database";
 // import { WorkspacePageActions } from "@/components/layout/WorkspaceHeaderContext";
-import { listUserPublishedContent } from "@/features/content/infrastructure/postQueries";
+import {
+  listUserPublishedContent,
+  listViewerLikedAndSavedPosts,
+} from "@/features/content/infrastructure/postQueries";
 import { listActiveIndustries } from "@/features/discovery/infrastructure/mentorQueries";
 import { ProfileHubClient } from "@/features/profiles/ui/ProfileHubClient";
 import { getCurrentUser } from "@/lib/auth/session";
@@ -31,6 +34,7 @@ export default async function ProfilePage() {
     initialMentee,
     slots,
     publishedContent,
+    interactedContent,
     blockedUsers,
     unreadNotifications,
     membershipInterest,
@@ -65,6 +69,12 @@ export default async function ProfilePage() {
           articles: [],
         }))
       : Promise.resolve({ posts: [], videos: [], articles: [] }),
+    db
+      ? listViewerLikedAndSavedPosts(user.id).catch(() => ({
+          likedPosts: [],
+          savedPosts: [],
+        }))
+      : Promise.resolve({ likedPosts: [], savedPosts: [] }),
     db
       ? db
           .select({
@@ -113,6 +123,8 @@ export default async function ProfilePage() {
         initialPosts={publishedContent.posts}
         initialVideos={publishedContent.videos}
         initialArticles={publishedContent.articles}
+        initialLikedPosts={interactedContent.likedPosts}
+        initialSavedPosts={interactedContent.savedPosts}
         blockedUsers={blockedUsers}
         unreadNotifications={unreadNotifications}
         membershipTier={membershipInterest}

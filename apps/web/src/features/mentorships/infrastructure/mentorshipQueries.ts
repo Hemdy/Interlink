@@ -14,6 +14,7 @@ import {
   sessions,
   users,
 } from "@interlink/database";
+import { findOrCreateDirectConversation } from "@/features/messaging/infrastructure/conversationQueries";
 
 export async function getMentorshipForParticipant(mentorshipId: string, userId: string) {
   if (!isDatabaseConfigured()) return null;
@@ -123,12 +124,32 @@ export async function getMentorshipWorkspaceData(mentorshipId: string, viewerId:
     }),
   );
 
-  const conversation = conversationRows[0] ?? null;
-  const messageRows = conversation
+  const canonical = await findOrCreateDirectConversation(viewerId, { mentorshipId });
+  const conversation =
+    conversationRows[0] ??
+    (canonical
+      ? {
+          id: canonical.conversationId,
+          mentorshipId: canonical.mentorshipId,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }
+      : null);
+
+  const resolvedConversation = canonical
+    ? {
+        id: canonical.conversationId,
+        mentorshipId: canonical.mentorshipId,
+        createdAt: conversation?.createdAt ?? new Date(),
+        updatedAt: conversation?.updatedAt ?? new Date(),
+      }
+    : conversation;
+
+  const messageRows = resolvedConversation
     ? await db
         .select()
         .from(messages)
-        .where(eq(messages.conversationId, conversation.id))
+        .where(eq(messages.conversationId, resolvedConversation.id))
         .orderBy(messages.createdAt)
     : [];
 
@@ -139,7 +160,7 @@ export async function getMentorshipWorkspaceData(mentorshipId: string, viewerId:
     originRequest: requestRows[0] ?? null,
     goals: goalsWithDetails,
     sessions: sessionRows,
-    conversation,
+    conversation: resolvedConversation,
     messages: messageRows,
     resources: resourceRows,
     reviews: reviewRows,

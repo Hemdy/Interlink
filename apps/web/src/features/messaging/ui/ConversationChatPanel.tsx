@@ -15,8 +15,11 @@ import {
   FileText,
   Loader2,
   Paperclip,
+  Phone,
+  Video,
   X,
 } from "lucide-react";
+import { useDirectCall } from "@/features/calling/DirectCallProvider";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
@@ -100,6 +103,7 @@ export function ConversationChatPanel({
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [replyToMessage, setReplyToMessage] = useState<ChatMessageItem | null>(null);
   const [highlightedJumpId, setHighlightedJumpId] = useState<string | null>(null);
+  const directCall = useDirectCall();
 
   const listRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -444,15 +448,52 @@ export function ConversationChatPanel({
               </div>
             </div>
 
-            {showWorkspaceLink && (
-              <Link
-                href={`/mentorships/${mentorshipId}`}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-interlink-surface px-3 py-1.5 text-xs font-medium text-interlink-ink transition-colors hover:text-interlink-forest dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.14] dark:hover:text-white"
-              >
-                <span>Workspace</span>
-                <ExternalLink className="h-3 w-3" aria-hidden="true" />
-              </Link>
-            )}
+            <div className="flex shrink-0 items-center gap-1.5">
+              {directCall && conversationId && !isTerminated && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void directCall.startCall({
+                        conversationId,
+                        partner,
+                        callType: "audio",
+                      })
+                    }
+                    aria-label={`Voice call ${partnerFullName}`}
+                    title="Voice call"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-interlink-ink/[0.06] text-interlink-ink transition-colors hover:bg-interlink-forest/15 hover:text-interlink-forest dark:bg-white/[0.08] dark:text-white/90 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300"
+                  >
+                    <Phone className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void directCall.startCall({
+                        conversationId,
+                        partner,
+                        callType: "video",
+                      })
+                    }
+                    aria-label={`Video call ${partnerFullName}`}
+                    title="Video call"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-interlink-ink/[0.06] text-interlink-ink transition-colors hover:bg-interlink-forest/15 hover:text-interlink-forest dark:bg-white/[0.08] dark:text-white/90 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300"
+                  >
+                    <Video className="h-4 w-4" aria-hidden="true" />
+                  </button>
+                </>
+              )}
+
+              {showWorkspaceLink && (
+                <Link
+                  href={`/mentorships/${mentorshipId}`}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-interlink-surface px-3 py-1.5 text-xs font-medium text-interlink-ink transition-colors hover:text-interlink-forest dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.14] dark:hover:text-white"
+                >
+                  <span>Workspace</span>
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </Link>
+              )}
+            </div>
           </>
         )}
       </header>

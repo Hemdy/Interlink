@@ -7,6 +7,9 @@ export function calculateMentorCompletion(input: {
   expertiseAreas?: string[] | null;
   languages?: string[] | null;
   mentorshipApproach?: string | null;
+  mentorshipGoals?: string | null;
+  targetMenteeTypes?: string[] | null;
+  expectedMenteeOutcomes?: string | null;
   qualifications?: string | null;
 }): number {
   const checks = [
@@ -17,8 +20,15 @@ export function calculateMentorCompletion(input: {
     typeof input.yearsOfExperience === "number" && input.yearsOfExperience >= 0,
     Boolean(input.expertiseAreas && input.expertiseAreas.length > 0),
     Boolean(input.languages && input.languages.length > 0),
-    Boolean(input.mentorshipApproach && input.mentorshipApproach.trim().length >= 10),
-    Boolean(input.qualifications && input.qualifications.trim().length >= 2),
+    Boolean(
+      (input.mentorshipApproach && input.mentorshipApproach.trim().length >= 10) ||
+        (input.mentorshipGoals && input.mentorshipGoals.trim().length >= 10),
+    ),
+    Boolean(input.targetMenteeTypes && input.targetMenteeTypes.length > 0),
+    Boolean(
+      (input.expectedMenteeOutcomes && input.expectedMenteeOutcomes.trim().length >= 10) ||
+        (input.qualifications && input.qualifications.trim().length >= 2),
+    ),
   ];
 
   const completed = checks.filter(Boolean).length;
