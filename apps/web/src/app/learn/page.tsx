@@ -2,7 +2,9 @@ import { Suspense } from "react";
 import { unstable_cache } from "next/cache";
 import Link from "next/link";
 import { desc, eq, isNull } from "drizzle-orm";
-import { BookOpen, ExternalLink, Target } from "lucide-react";
+import { BookOpen, Crown, ExternalLink, Target } from "lucide-react";
+import type { SessionUser } from "@interlink/types";
+import { hasEntitlement, resolveUserEntitlements } from "@interlink/billing";
 import { getDb, isDatabaseConfigured, resources, users } from "@interlink/database";
 import { PublicShell } from "@/components/layout/PublicShell";
 import { Badge, Card } from "@/components/ui/Card";
@@ -150,9 +152,8 @@ async function ManageResourcesLink() {
   );
 }
 
-async function LearnSpotlightAndEvents() {
-  const [user, reels, events] = await Promise.all([
-    getCurrentUser(),
+async function LearnSpotlightAndEvents({ user }: { user: SessionUser | null }) {
+  const [reels, events] = await Promise.all([
     listPublishedMentorReels(),
     listPublishedPlatformEvents(),
   ]);
@@ -165,9 +166,54 @@ async function LearnSpotlightAndEvents() {
   );
 }
 
-export default function LearnPage() {
+async function LearnMembershipBanner({ user }: { user: SessionUser | null }) {
+  const entitlements = user ? await resolveUserEntitlements(user.id) : null;
+  const hasPlusLibrary =
+    hasEntitlement(entitlements, "mentee.exclusive_resources") ||
+    hasEntitlement(entitlements, "mentee.workshops");
+
   return (
-    <PublicShell>
+    <Card className="mb-8 border-interlink-forest/20 bg-interlink-surface p-5">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <Crown className="mt-0.5 h-5 w-5 shrink-0 text-interlink-gold" />
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-semibold text-interlink-ink">
+                {hasPlusLibrary
+                  ? `${entitlements?.effectivePlanName ?? "Plus"} Learning Access Unlocked`
+                  : "Career Roadmaps, Exclusive Resources & Workshops"}
+              </p>
+              <Badge tone={hasPlusLibrary ? "forest" : "gold"}>
+                {hasPlusLibrary ? "Active Benefit" : "Interlink Plus ($4.99/mo)"}
+              </Badge>
+            </div>
+            <p className="mt-1 text-xs text-interlink-muted">
+              {hasPlusLibrary
+                ? "You have full access to guided career roadmaps, exclusive resource packs, and member workshops."
+                : "Core community learning stays free for everyone. Upgrade to Plus for curated career roadmaps, exclusive workshops, and progress tracking."}
+            </p>
+          </div>
+        </div>
+        {!hasPlusLibrary && (
+          <Link
+            href="/membership"
+            className="rounded-full bg-interlink-forest px-4 py-2 text-xs font-semibold text-white hover:bg-interlink-forest-hover"
+          >
+            View Plans
+          </Link>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+export const dynamic = "force-dynamic";
+
+export default async function LearnPage() {
+  const user = await getCurrentUser();
+  return (
+    <PublicShell user={user}>
       <InteractiveMatteHero>
         <div className="mx-auto max-w-[1200px] px-6 sm:px-10">
           <div className="animate-hero-up">
@@ -187,6 +233,9 @@ export default function LearnPage() {
 
       <section className="bg-interlink-app-bg py-16">
         <div className="mx-auto max-w-[1200px] px-6 sm:px-10">
+          <Suspense fallback={null}>
+            <LearnMembershipBanner user={user} />
+          </Suspense>
           <h2 className="font-display text-2xl font-light text-interlink-ink">
             Recommended Career Path Blueprints
           </h2>
@@ -254,7 +303,7 @@ export default function LearnPage() {
       </section>
 
       <Suspense fallback={null}>
-        <LearnSpotlightAndEvents />
+        <LearnSpotlightAndEvents user={user} />
       </Suspense>
     </PublicShell>
   );

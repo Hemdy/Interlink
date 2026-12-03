@@ -1,6 +1,11 @@
 import { redirect } from "next/navigation";
-import { EmptyState } from "@/components/ui/Feedback";
+import {
+  getConfiguredPaymentProviders,
+  hasEntitlement,
+  resolveUserEntitlements,
+} from "@interlink/billing";
 import { isDatabaseConfigured } from "@interlink/database";
+import { EmptyState } from "@/components/ui/Feedback";
 import { listMentorshipGroupsForUser } from "@/features/groups/infrastructure/groupQueries";
 import { MentorshipsAndGroupsClient } from "@/features/groups/ui/MentorshipsAndGroupsClient";
 import { getCurrentUser } from "@/lib/auth/session";
@@ -18,10 +23,13 @@ export default async function MentorshipGroupsPage() {
     );
   }
 
-  const groupsData = await listMentorshipGroupsForUser(user.id).catch(() => ({
-    myGroups: [],
-    discoverableGroups: [],
-  }));
+  const [groupsData, entitlements] = await Promise.all([
+    listMentorshipGroupsForUser(user.id).catch(() => ({
+      myGroups: [],
+      discoverableGroups: [],
+    })),
+    resolveUserEntitlements(user.id),
+  ]);
   const isMentor = user.roles.includes("mentor");
 
   return (
@@ -31,6 +39,9 @@ export default async function MentorshipGroupsPage() {
       initialMyGroups={groupsData.myGroups}
       initialDiscoverableGroups={groupsData.discoverableGroups}
       section="groups"
+      canCreatePaidGroups={hasEntitlement(entitlements, "mentor.group_mentorship_tools")}
+      canJoinPremiumCommunities={hasEntitlement(entitlements, "mentee.premium_communities")}
+      providers={getConfiguredPaymentProviders()}
     />
   );
 }

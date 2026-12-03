@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { desc, eq, inArray, or } from "drizzle-orm";
+import { getConfiguredPaymentProviders } from "@interlink/billing";
 import {
   getDb,
   isDatabaseConfigured,
@@ -35,7 +36,7 @@ export default async function RequestsPage() {
           eq(mentorshipRequests.mentorId, user.id),
         ),
       )
-      .orderBy(desc(mentorshipRequests.createdAt)),
+      .orderBy(desc(mentorshipRequests.isPriorityRequest), desc(mentorshipRequests.createdAt)),
     db
       .select()
       .from(mentorshipTransactions)
@@ -89,6 +90,7 @@ export default async function RequestsPage() {
       initialRequests={serialized}
       initialTransactions={serializedTransactions}
       currentUserId={user.id}
+      providers={getConfiguredPaymentProviders()}
     />
   );
 }

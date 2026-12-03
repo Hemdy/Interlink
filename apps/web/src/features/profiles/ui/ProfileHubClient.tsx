@@ -7,6 +7,7 @@ import type {
   CommunityPostType,
   MembershipTier,
   MentorshipPricingMode,
+  ResolvedUserEntitlements,
   SessionUser,
 } from "@interlink/types";
 import {
@@ -71,6 +72,10 @@ interface ProfileHubClientProps {
     maximumMentees: number;
     pricingMode?: MentorshipPricingMode;
     offersFreeMentorship?: boolean;
+    pricingCurrency?: string;
+    hourlyRateCents?: number | null;
+    sessionRateCents?: number | null;
+    monthlyRateCents?: number | null;
     hourlyRateNgn?: number | null;
     sessionRateNgn?: number | null;
     monthlyRateNgn?: number | null;
@@ -110,6 +115,7 @@ interface ProfileHubClientProps {
   blockedUsers?: Array<{ blockedUserId: string; firstName: string; lastName: string }>;
   unreadNotifications?: number;
   membershipTier?: MembershipTier;
+  entitlements?: ResolvedUserEntitlements | null;
 }
 
 export function ProfileHubClient({
@@ -127,6 +133,7 @@ export function ProfileHubClient({
   blockedUsers = [],
   unreadNotifications = 0,
   membershipTier = "free",
+  entitlements = null,
 }: ProfileHubClientProps) {
   const { pushToast } = useToast();
   const [activePanel, setActivePanel] = useState<ProfilePanel>("content");
@@ -1124,6 +1131,7 @@ export function ProfileHubClient({
             userFirstName={user.firstName}
             userLastName={user.lastName}
             initialProfileImage={profileImage}
+            commissionBps={entitlements?.commissionBps}
             onProfileImageChange={(nextUrl) => setProfileImage(nextUrl)}
           />
         </div>
@@ -1137,6 +1145,7 @@ export function ProfileHubClient({
             blockedUsers={blockedUsers}
             unreadNotifications={unreadNotifications}
             membershipTier={membershipTier}
+            entitlements={entitlements}
             onOpenAvailability={() => {
               setActivePanel("edit");
               window.setTimeout(() => {

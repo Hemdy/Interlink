@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { desc, eq, inArray, or } from "drizzle-orm";
+import { hasEntitlement, resolveUserEntitlements } from "@interlink/billing";
 import {
   getDb,
   goalMilestones,
@@ -18,12 +19,17 @@ export default async function GoalsOverviewPage() {
 
   const db = isDatabaseConfigured() ? getDb() : null;
 
-  const userMentorships = db
-    ? await db
-        .select()
-        .from(mentorships)
-        .where(or(eq(mentorships.mentorId, user.id), eq(mentorships.menteeId, user.id)))
-    : [];
+  const [userMentorships, entitlements] = await Promise.all([
+    db
+      ? db
+          .select()
+          .from(mentorships)
+          .where(or(eq(mentorships.mentorId, user.id), eq(mentorships.menteeId, user.id)))
+      : Promise.resolve([]),
+    resolveUserEntitlements(user.id),
+  ]);
+  const hasProgressTracking = hasEntitlement(entitlements, "mentee.progress_tracking");
+  const hasCareerRoadmaps = hasEntitlement(entitlements, "mentee.career_roadmaps");
 
   const goalRows =
     db && userMentorships.length > 0
@@ -59,7 +65,34 @@ export default async function GoalsOverviewPage() {
   );
 
   return (
-    <>
+    <div className="space-y-4">
+      <Card className="border-interlink-forest/20 bg-interlink-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-sm font-semibold text-interlink-ink">
+                Mentorship Progress &amp; Career Roadmaps
+              </p>
+              <Badge tone={hasProgressTracking ? "forest" : "neutral"}>
+                {hasCareerRoadmaps ? "Plus / Pro Roadmaps Active" : "Core Tracking"}
+              </Badge>
+            </div>
+            <p className="mt-1 text-xs text-interlink-muted">
+              {hasProgressTracking
+                ? "Your plan unlocks structured career roadmaps and accelerated milestone tracking."
+                : "Upgrade to Interlink Plus ($4.99/mo) for curated career roadmaps & progress analytics."}
+            </p>
+          </div>
+          {!hasProgressTracking && (
+            <Link
+              href="/membership"
+              className="rounded-full bg-interlink-forest px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-interlink-forest-hover"
+            >
+              Explore Plus
+            </Link>
+          )}
+        </div>
+      </Card>
       {enriched.length === 0 ? (
         <EmptyState
           title="No development goals created yet"
@@ -110,6 +143,6 @@ export default async function GoalsOverviewPage() {
           ))}
         </div>
       )}
-    </>
+    </div>
   );
 }

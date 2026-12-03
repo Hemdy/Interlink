@@ -1,0 +1,27 @@
+{
+  "name": "@interlink/billing",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@interlink/database": "workspace:*",
+    "@interlink/types": "workspace:*",
+    "@interlink/utils": "workspace:*",
+    "@interlink/validation": "workspace:*",
+    "drizzle-orm": "^0.44.5",
+    "server-only": "^0.0.1"
+  },
+  "devDependencies": {
+    "@interlink/typescript-config": "workspace:*",
+    "@types/node": "^22.18.6",
+    "eslint": "^10.14.0",
+    "typescript": "^5.9.2"
+  },
+  "scripts": {
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "tsc --noEmit"
+  }
+}

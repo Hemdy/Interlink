@@ -9,6 +9,7 @@ import {
   BookOpen,
   Calendar,
   Compass,
+  Crown,
   FolderKanban,
   Inbox,
   LayoutDashboard,
@@ -66,6 +67,7 @@ function getNavItemsForUser(user: SessionUser): NavItem[] {
       { label: "Groups", href: "/groups", icon: Users },
       { label: "Messages", href: "/messages", icon: MessageSquare },
       { label: "Resources", href: "/learn", icon: BookOpen },
+      { label: "Plans & Billing", href: "/membership", icon: Crown },
       { label: "Notifications", href: "/notifications", icon: Bell },
       { label: "My Profile", href: "/profile", icon: UserCircle },
     ];
@@ -81,6 +83,7 @@ function getNavItemsForUser(user: SessionUser): NavItem[] {
       { label: "Sessions", href: "/sessions", icon: Calendar },
       { label: "Availability", href: "/profile#availability", icon: Calendar },
       { label: "Resources", href: "/learn", icon: BookOpen },
+      { label: "Plans & Billing", href: "/membership", icon: Crown },
       { label: "Notifications", href: "/notifications", icon: Bell },
       { label: "My Profile", href: "/profile", icon: UserCircle },
     ];
@@ -97,6 +100,7 @@ function getNavItemsForUser(user: SessionUser): NavItem[] {
     { label: "Goals & Progress", href: "/goals", icon: Target },
     { label: "Saved Mentors", href: "/saved", icon: Bookmark },
     { label: "Resources", href: "/learn", icon: BookOpen },
+    { label: "Plans & Billing", href: "/membership", icon: Crown },
     { label: "Notifications", href: "/notifications", icon: Bell },
     { label: "My Profile", href: "/profile", icon: UserCircle },
   ];

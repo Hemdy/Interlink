@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Calendar, ExternalLink, Globe, MapPin, ShieldCheck } from "lucide-react";
-import { formatDate } from "@interlink/utils";
+import { ArrowLeft, Calendar, ExternalLink, Globe, MapPin, ShieldCheck, Sparkles } from "lucide-react";
+import { hasEntitlement, resolveMentorCommissionBps, resolveUserEntitlements } from "@interlink/billing";
+import { formatCurrencyFromCents, formatDate } from "@interlink/utils";
 import { PublicShell } from "@/components/layout/PublicShell";
 import { Badge, Card } from "@/components/ui/Card";
 import { UserAvatar } from "@/components/ui/UserAvatar";
@@ -23,6 +24,13 @@ export default async function MentorDetailPage({
   if (!mentor) {
     notFound();
   }
+
+  const [mentorCommissionBps, viewerEntitlements] = await Promise.all([
+    resolveMentorCommissionBps(mentor.userId),
+    user ? resolveUserEntitlements(user.id) : Promise.resolve(null),
+  ]);
+  const hasPriorityRequests = hasEntitlement(viewerEntitlements, "mentee.priority_requests");
+  const pricingCurrency = mentor.pricingCurrency || "USD";
 
   const canRequest =
     mentor.availabilityStatus === "accepting" &&
@@ -76,22 +84,29 @@ export default async function MentorDetailPage({
                         </p>
                       </div>
                     </div>
-                    <Badge
-                      tone={
-                        mentor.verificationStatus === "verified"
-                          ? "forest"
+                    <div className="flex flex-wrap items-center gap-2">
+                      {mentor.isFeaturedMentor && (
+                        <Badge tone="gold">
+                          <Sparkles className="h-3.5 w-3.5" /> Featured Mentor
+                        </Badge>
+                      )}
+                      <Badge
+                        tone={
+                          mentor.verificationStatus === "verified"
+                            ? "forest"
+                            : mentor.verificationStatus === "reviewed"
+                              ? "info"
+                              : "neutral"
+                        }
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5" />
+                        {mentor.verificationStatus === "verified"
+                          ? "Verified Mentor"
                           : mentor.verificationStatus === "reviewed"
-                            ? "info"
-                            : "neutral"
-                      }
-                    >
-                      <ShieldCheck className="h-3.5 w-3.5" />
-                      {mentor.verificationStatus === "verified"
-                        ? "Verified Mentor"
-                        : mentor.verificationStatus === "reviewed"
-                          ? "Profile Reviewed"
-                          : "Registered Mentor"}
-                    </Badge>
+                            ? "Profile Reviewed"
+                            : "Registered Mentor"}
+                      </Badge>
+                    </div>
                   </div>
 
                   <div className="mt-5 flex flex-wrap gap-2 text-xs">
@@ -189,21 +204,38 @@ export default async function MentorDetailPage({
                   <p className="font-semibold text-interlink-ink">Mentorship Options</p>
                   <div className="flex flex-wrap gap-1.5">
                     {(mentor.pricingMode === "free" || mentor.offersFreeMentorship) && (
-                      <Badge tone="forest">Free Mentorship (₦0)</Badge>
+                      <Badge tone="forest">Free Mentorship ($0)</Badge>
                     )}
-                    {mentor.pricingMode !== "free" && mentor.hourlyRateNgn && (
-                      <Badge tone="gold">₦{mentor.hourlyRateNgn.toLocaleString("en-NG")} / hr</Badge>
-                    )}
-                    {mentor.pricingMode !== "free" && mentor.sessionRateNgn && (
-                      <Badge tone="gold">
-                        ₦{mentor.sessionRateNgn.toLocaleString("en-NG")} / session
-                      </Badge>
-                    )}
-                    {mentor.pricingMode !== "free" && mentor.monthlyRateNgn && (
-                      <Badge tone="gold">
-                        ₦{mentor.monthlyRateNgn.toLocaleString("en-NG")} / month
-                      </Badge>
-                    )}
+                    {mentor.pricingMode !== "free" &&
+                      (mentor.hourlyRateCents ? (
+                        <Badge tone="gold">
+                          {formatCurrencyFromCents(mentor.hourlyRateCents, pricingCurrency)} / hr
+                        </Badge>
+                      ) : mentor.hourlyRateNgn ? (
+                        <Badge tone="gold">
+                          ₦{mentor.hourlyRateNgn.toLocaleString("en-NG")} / hr
+                        </Badge>
+                      ) : null)}
+                    {mentor.pricingMode !== "free" &&
+                      (mentor.sessionRateCents ? (
+                        <Badge tone="gold">
+                          {formatCurrencyFromCents(mentor.sessionRateCents, pricingCurrency)} / session
+                        </Badge>
+                      ) : mentor.sessionRateNgn ? (
+                        <Badge tone="gold">
+                          ₦{mentor.sessionRateNgn.toLocaleString("en-NG")} / session
+                        </Badge>
+                      ) : null)}
+                    {mentor.pricingMode !== "free" &&
+                      (mentor.monthlyRateCents ? (
+                        <Badge tone="gold">
+                          {formatCurrencyFromCents(mentor.monthlyRateCents, pricingCurrency)} / month
+                        </Badge>
+                      ) : mentor.monthlyRateNgn ? (
+                        <Badge tone="gold">
+                          ₦{mentor.monthlyRateNgn.toLocaleString("en-NG")} / month
+                        </Badge>
+                      ) : null)}
                   </div>
                 </div>
 
@@ -216,10 +248,16 @@ export default async function MentorDetailPage({
                   pricing={{
                     pricingMode: mentor.pricingMode,
                     offersFreeMentorship: mentor.offersFreeMentorship,
+                    pricingCurrency,
+                    hourlyRateCents: mentor.hourlyRateCents,
+                    sessionRateCents: mentor.sessionRateCents,
+                    monthlyRateCents: mentor.monthlyRateCents,
                     hourlyRateNgn: mentor.hourlyRateNgn,
                     sessionRateNgn: mentor.sessionRateNgn,
                     monthlyRateNgn: mentor.monthlyRateNgn,
                   }}
+                  commissionBps={mentorCommissionBps}
+                  hasPriorityRequests={hasPriorityRequests}
                   slotOptions={slotOptions}
                 />
 

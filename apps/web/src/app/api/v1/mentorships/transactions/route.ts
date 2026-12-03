@@ -1,9 +1,10 @@
 import { desc, eq, inArray, or } from "drizzle-orm";
-import { getDb, mentorshipTransactions, users } from "@interlink/database";
+import { resolveUserEntitlements } from "@interlink/billing";
+import { getDb, mentorPayouts, mentorshipTransactions, users } from "@interlink/database";
 import { checkoutSettlementSchema, uuidSchema } from "@interlink/validation";
 import { apiError, ensureDatabaseConfigured, ok, parseBody } from "@/lib/api/http";
 import { getCurrentUser } from "@/lib/auth/session";
-import { createNotification, recordAuditLog } from "@/lib/notifications/service";
+import { recordAuditLog } from "@/lib/notifications/service";
 
 export async function GET() {
   const dbGuard = ensureDatabaseConfigured();
@@ -51,15 +52,41 @@ export async function GET() {
   const mentorRows = items.filter((r) => r.mentorId === user.id);
   const completedMentorRows = mentorRows.filter((r) => r.status === "completed");
   const pendingMentorRows = mentorRows.filter((r) => r.status === "pending_checkout");
+  const reversedMentorRows = mentorRows.filter(
+    (r) => r.status === "refunded" || r.status === "failed",
+  );
+  const [payoutRows, entitlements] = await Promise.all([
+    db.select().from(mentorPayouts).where(eq(mentorPayouts.mentorId, user.id)),
+    resolveUserEntitlements(user.id),
+  ]);
+  const paidOutCents = payoutRows
+    .filter((p) => p.status === "paid")
+    .reduce((sum, p) => sum + p.netPayoutCents, 0);
+
+  const rowPayoutCents = (r: (typeof mentorRows)[number]) =>
+    r.mentorPayoutCents > 0 ? r.mentorPayoutCents : r.mentorPayoutNgn * 100;
+  const rowGrossCents = (r: (typeof mentorRows)[number]) =>
+    r.grossAmountCents > 0 ? r.grossAmountCents : r.grossAmountNgn * 100;
+  const rowFeeCents = (r: (typeof mentorRows)[number]) =>
+    r.platformFeeCents > 0 ? r.platformFeeCents : r.platformFeeNgn * 100;
 
   return ok({
     transactions: items,
+    commissionBps: entitlements.commissionBps,
     mentorSummary: {
       grossTotalNgn: completedMentorRows.reduce((sum, r) => sum + r.grossAmountNgn, 0),
       platformFeeTotalNgn: completedMentorRows.reduce((sum, r) => sum + r.platformFeeNgn, 0),
       mentorPayoutTotalNgn: completedMentorRows.reduce((sum, r) => sum + r.mentorPayoutNgn, 0),
       pendingGrossNgn: pendingMentorRows.reduce((sum, r) => sum + r.grossAmountNgn, 0),
       pendingPayoutNgn: pendingMentorRows.reduce((sum, r) => sum + r.mentorPayoutNgn, 0),
+      grossTotalCents: completedMentorRows.reduce((sum, r) => sum + rowGrossCents(r), 0),
+      platformFeeTotalCents: completedMentorRows.reduce((sum, r) => sum + rowFeeCents(r), 0),
+      availablePayoutCents: completedMentorRows
+        .filter((r) => !r.payoutId)
+        .reduce((sum, r) => sum + rowPayoutCents(r), 0),
+      pendingPayoutCents: pendingMentorRows.reduce((sum, r) => sum + rowPayoutCents(r), 0),
+      paidOutCents,
+      reversedCents: reversedMentorRows.reduce((sum, r) => sum + rowPayoutCents(r), 0),
       completedCount: completedMentorRows.length,
       pendingCount: pendingMentorRows.length,
     },
@@ -82,6 +109,13 @@ export async function PATCH(request: Request) {
   const parsed = await parseBody(request, checkoutSettlementSchema);
   if (parsed.error) return parsed.error;
 
+  if (parsed.data.action !== "cancel") {
+    return apiError(
+      "Direct manual settlement is disabled. Payments are marked completed only after verified Stripe or Paystack confirmation.",
+      403,
+    );
+  }
+
   const db = getDb();
   const [tx] = await db
     .select()
@@ -97,37 +131,22 @@ export async function PATCH(request: Request) {
     return apiError(`Transaction is already '${tx.status}'.`, 409);
   }
 
-  const nextStatus = parsed.data.action === "cancel" ? "cancelled" : "completed";
   const now = new Date();
-
   const [updated] = await db
     .update(mentorshipTransactions)
     .set({
-      status: nextStatus,
-      providerReference: parsed.data.providerReference || tx.providerReference,
-      settledAt: nextStatus === "completed" ? now : null,
+      status: "cancelled",
       updatedAt: now,
     })
     .where(eq(mentorshipTransactions.id, tx.id))
     .returning();
 
-  if (nextStatus === "completed") {
-    await createNotification({
-      userId: tx.mentorId,
-      type: "request_accepted",
-      title: "Paid Mentorship Settled",
-      message: `₦${tx.mentorPayoutNgn.toLocaleString("en-NG")} (85% mentor share of ₦${tx.grossAmountNgn.toLocaleString("en-NG")}) recorded in your ledger.`,
-      relatedEntityId: tx.id,
-      actionUrl: "/requests",
-    });
-  }
-
   await recordAuditLog({
     actorId: user.id,
-    action: "mentorship_transaction_updated",
+    action: "mentorship_transaction_cancelled",
     entityType: "mentorship_transaction",
     entityId: tx.id,
-    metadata: { status: nextStatus, grossAmountNgn: tx.grossAmountNgn },
+    metadata: { status: "cancelled" },
   });
 
   return ok({ transaction: updated });

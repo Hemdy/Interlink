@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --il-forest: 59 104 70;
+  --il-forest-card: 63 106 74;
+  --il-forest-deep: 50 93 60;
+  --il-forest-hover: 43 81 52;
+  --il-sage: 108 150 126;
+  --il-gold: 200 159 93;
+  --il-canvas: 255 255 255;
+  --il-app-bg: 247 249 252;
+  --il-surface: 255 255 255;
+  --il-modal: 243 244 246;
+  --il-ink: 32 43 60;
+  --il-muted: 107 114 128;
+  --il-link: 59 102 217;
+  --il-border: 209 213 219;
+  --il-hairline: 156 163 175;
+  background: #f7f9fc;
+  color: #202b3c;
+}
+
+.dark {
+  color-scheme: dark;
+  --il-forest: 74 134 91;
+  --il-forest-card: 49 87 59;
+  --il-forest-deep: 33 61 41;
+  --il-forest-hover: 86 150 104;
+  --il-sage: 25 41 32;
+  --il-gold: 212 172 104;
+  --il-canvas: 15 22 19;
+  --il-app-bg: 20 29 25;
+  --il-surface: 25 36 31;
+  --il-modal: 28 40 35;
+  --il-ink: 240 245 242;
+  --il-muted: 158 176 166;
+  --il-link: 125 164 255;
+  --il-border: 44 62 54;
+  --il-hairline: 67 91 80;
+  background: #0f1613;
+  color: #f0f5f2;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  background-color: rgb(var(--il-app-bg));
+  color: rgb(var(--il-ink));
+  -webkit-font-smoothing: antialiased;
+}

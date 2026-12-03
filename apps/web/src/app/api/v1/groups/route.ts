@@ -1,4 +1,5 @@
 import { createGroupSchema } from "@interlink/validation";
+import { hasEntitlement, resolveUserEntitlements } from "@interlink/billing";
 import { getDb, mentorshipGroupMembers, mentorshipGroups } from "@interlink/database";
 import {
   apiError,
@@ -44,6 +45,19 @@ export async function POST(request: Request) {
     const parsed = await parseBody(request, createGroupSchema);
     if (parsed.error) return parsed.error;
 
+    if (parsed.data.isPaid || parsed.data.groupKind === "cohort") {
+      const entitlements = await resolveUserEntitlements(user.id);
+      if (!hasEntitlement(entitlements, "mentor.group_mentorship_tools")) {
+        return apiError(
+          "Paid group mentorship and cohorts require Interlink Pro (12% commission & creator tools).",
+          402,
+        );
+      }
+      if (parsed.data.isPaid && parsed.data.priceCents < 100) {
+        return apiError("Paid cohorts require a price of at least $1.00.", 400);
+      }
+    }
+
     const db = getDb();
     const inviteCode = generateInviteCode();
 
@@ -54,6 +68,11 @@ export async function POST(request: Request) {
         name: parsed.data.name,
         description: parsed.data.description,
         topic: parsed.data.topic,
+        groupKind: parsed.data.groupKind,
+        isPaid: parsed.data.isPaid,
+        priceCents: parsed.data.isPaid ? parsed.data.priceCents : 0,
+        currency: parsed.data.currency,
+        isPremiumOnly: parsed.data.isPremiumOnly,
         inviteCode,
         isDiscoverable: parsed.data.isDiscoverable,
         requireApproval: parsed.data.requireApproval,

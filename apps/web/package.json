@@ -13,6 +13,7 @@
     "@aws-sdk/client-s3": "^3.1167.0",
     "@aws-sdk/s3-presigned-post": "^3.1167.0",
     "@aws-sdk/s3-request-presigner": "^3.1167.0",
+    "@interlink/billing": "workspace:*",
     "@interlink/database": "workspace:*",
     "@interlink/types": "workspace:*",
     "@interlink/utils": "workspace:*",

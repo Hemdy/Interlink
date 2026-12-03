@@ -1,10 +1,10 @@
 // import Link from "next/link";
 import { redirect } from "next/navigation";
-import { desc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
+import { resolveUserEntitlements } from "@interlink/billing";
 import {
   getDb,
   isDatabaseConfigured,
-  membershipTierInterests,
   menteeProfiles,
   mentorAvailability,
   mentorProfiles,
@@ -88,16 +88,7 @@ export default async function ProfilePage() {
           .catch(() => [])
       : Promise.resolve([]),
     getUnreadNotificationCount(user.id).catch(() => 0),
-    db
-      ? db
-          .select({ tier: membershipTierInterests.tier })
-          .from(membershipTierInterests)
-          .where(eq(membershipTierInterests.userId, user.id))
-          .orderBy(desc(membershipTierInterests.createdAt))
-          .limit(1)
-          .then((r) => r[0]?.tier ?? "free")
-          .catch(() => "free" as const)
-      : Promise.resolve("free" as const),
+    resolveUserEntitlements(user.id),
   ]);
 
   return (
@@ -127,7 +118,8 @@ export default async function ProfilePage() {
         initialSavedPosts={interactedContent.savedPosts}
         blockedUsers={blockedUsers}
         unreadNotifications={unreadNotifications}
-        membershipTier={membershipInterest}
+        membershipTier={membershipInterest.effectivePlanSlug}
+        entitlements={membershipInterest}
       />
     </>
   );

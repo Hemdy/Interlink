@@ -93,12 +93,24 @@ export default async function AdminPage() {
       : [];
   const reportUserMap = new Map(reportUsers.map((u) => [u.id, u]));
 
+  const adminDashboardUrl = process.env.NEXT_PUBLIC_ADMIN_URL || "http://localhost:3001";
+
   return (
     <AppShell
       user={user}
       unreadCount={unreadCount}
       title="Administration Console"
       subtitle="Mentor verification, trust & safety reports, user governance, and audit logs"
+      actions={
+        <a
+          href={adminDashboardUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center rounded-full bg-interlink-forest px-4 py-2 text-xs font-semibold text-white shadow-subtle transition-colors hover:bg-interlink-forest-hover"
+        >
+          Open Operations &amp; Revenue Admin &rarr;
+        </a>
+      }
     >
       <AdminConsoleClient
         usersList={userRows.map((u) => ({

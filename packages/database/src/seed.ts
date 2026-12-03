@@ -2,9 +2,9 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { config } from "dotenv";
-import { USER_ROLES, type UserRole } from "@interlink/types";
+import { DEFAULT_SUBSCRIPTION_PLANS, USER_ROLES, type UserRole } from "@interlink/types";
 import { getDb } from "./connection";
-import { industries, roles, skills } from "./schema";
+import { industries, roles, skills, subscriptionPlans } from "./schema";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
 const rootDir = resolve(currentDir, "../../..");
@@ -99,6 +99,26 @@ async function seedCatalogue() {
   await db
     .insert(skills)
     .values(defaultSkills.map((name) => ({ name })))
+    .onConflictDoNothing();
+
+  await db
+    .insert(subscriptionPlans)
+    .values(
+      DEFAULT_SUBSCRIPTION_PLANS.map((plan) => ({
+        slug: plan.slug,
+        name: plan.name,
+        tagline: plan.tagline,
+        description: plan.description,
+        monthlyPriceCents: plan.monthlyPriceCents,
+        annualPriceCents: plan.annualPriceCents,
+        currency: plan.currency,
+        commissionBps: plan.commissionBps,
+        isCustomPricing: plan.isCustomPricing,
+        isActive: plan.isActive,
+        featuresJson: plan.features,
+        entitlementKeys: plan.entitlementKeys,
+      })),
+    )
     .onConflictDoNothing();
 }
 

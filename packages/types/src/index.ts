@@ -154,28 +154,325 @@ export const PAYMENT_STATUSES = [
   "not_required",
   "pending_checkout",
   "completed",
+  "failed",
   "refunded",
   "cancelled",
 ] as const;
 
 export type PaymentStatus = (typeof PAYMENT_STATUSES)[number];
 
-export const MEMBERSHIP_TIERS = ["free", "plus", "pro"] as const;
+export const MEMBERSHIP_TIERS = ["free", "plus", "pro", "organisation"] as const;
 
 export type MembershipTier = (typeof MEMBERSHIP_TIERS)[number];
+
+export const SUBSCRIPTION_STATUSES = [
+  "active",
+  "trialing",
+  "past_due",
+  "cancelled",
+  "expired",
+] as const;
+
+export type SubscriptionStatus = (typeof SUBSCRIPTION_STATUSES)[number];
+
+export const SUBSCRIPTION_BILLING_INTERVALS = ["month", "year", "custom"] as const;
+
+export type SubscriptionBillingInterval = (typeof SUBSCRIPTION_BILLING_INTERVALS)[number];
+
+export const MARKETPLACE_TRANSACTION_KINDS = [
+  "one_on_one_session",
+  "monthly_package",
+  "group_mentorship",
+  "paid_cohort",
+  "subscription",
+] as const;
+
+export type MarketplaceTransactionKind = (typeof MARKETPLACE_TRANSACTION_KINDS)[number];
+
+export const PAYOUT_STATUSES = [
+  "pending",
+  "processing",
+  "paid",
+  "failed",
+  "reversed",
+] as const;
+
+export type PayoutStatus = (typeof PAYOUT_STATUSES)[number];
+
+export const SUPPORTED_DISPLAY_CURRENCIES = [
+  "USD",
+  "NGN",
+  "GBP",
+  "EUR",
+  "CAD",
+  "KES",
+  "GHS",
+  "ZAR",
+] as const;
+
+export type SupportedDisplayCurrency = (typeof SUPPORTED_DISPLAY_CURRENCIES)[number];
+
+export const FEATURE_ENTITLEMENT_KEYS = [
+  "mentee.basic_discovery",
+  "mentee.free_mentorship",
+  "mentee.paid_booking",
+  "mentee.advanced_matching",
+  "mentee.priority_requests",
+  "mentee.career_roadmaps",
+  "mentee.premium_communities",
+  "mentee.exclusive_resources",
+  "mentee.workshops",
+  "mentee.progress_tracking",
+  "mentor.earn_paid_mentorship",
+  "mentor.enhanced_profile",
+  "mentor.featured_eligible",
+  "mentor.advanced_analytics",
+  "mentor.mentorship_packages",
+  "mentor.booking_management",
+  "mentor.group_mentorship_tools",
+  "mentor.revenue_insights",
+  "mentor.reduced_commission",
+  "org.employee_mentorship",
+  "org.private_communities",
+  "org.programme_management",
+  "org.reporting",
+] as const;
+
+export type FeatureEntitlementKey = (typeof FEATURE_ENTITLEMENT_KEYS)[number];
+
+export const BASIC_COMMISSION_BPS = 1500;
+export const PRO_COMMISSION_BPS = 1200;
+export const FREE_COMMISSION_BPS = 0;
 
 export const INTERLINK_COMMISSION_RATE = 0.15;
 export const MENTOR_PAYOUT_RATE = 0.85;
 
-export function calculateMentorshipSplit(grossAmountNgn: number): {
+export function calculateCommissionSplit(
+  grossCents: number,
+  commissionBps = BASIC_COMMISSION_BPS,
+): {
+  grossCents: number;
+  platformFeeCents: number;
+  mentorPayoutCents: number;
+  commissionBps: number;
+} {
+  const gross = Math.max(0, Math.round(grossCents));
+  const safeBps = Math.max(0, Math.min(5000, Math.round(commissionBps)));
+  if (gross === 0 || safeBps === 0) {
+    return {
+      grossCents: gross,
+      platformFeeCents: 0,
+      mentorPayoutCents: gross,
+      commissionBps: 0,
+    };
+  }
+  const platformFeeCents = Math.round((gross * safeBps) / 10_000);
+  const mentorPayoutCents = gross - platformFeeCents;
+  return {
+    grossCents: gross,
+    platformFeeCents,
+    mentorPayoutCents,
+    commissionBps: safeBps,
+  };
+}
+
+export function calculateMentorshipSplit(
+  grossAmountNgn: number,
+  commissionBps = BASIC_COMMISSION_BPS,
+): {
   grossAmountNgn: number;
   platformFeeNgn: number;
   mentorPayoutNgn: number;
 } {
-  const gross = Math.max(0, Math.round(grossAmountNgn));
-  const platformFeeNgn = Math.round(gross * INTERLINK_COMMISSION_RATE);
-  const mentorPayoutNgn = gross - platformFeeNgn;
-  return { grossAmountNgn: gross, platformFeeNgn, mentorPayoutNgn };
+  const split = calculateCommissionSplit(grossAmountNgn, commissionBps);
+  return {
+    grossAmountNgn: split.grossCents,
+    platformFeeNgn: split.platformFeeCents,
+    mentorPayoutNgn: split.mentorPayoutCents,
+  };
+}
+
+export interface SubscriptionPlanDefinition {
+  slug: MembershipTier;
+  name: string;
+  tagline: string;
+  description: string;
+  monthlyPriceCents: number;
+  annualPriceCents: number;
+  currency: string;
+  commissionBps: number;
+  isCustomPricing: boolean;
+  isActive: boolean;
+  features: string[];
+  entitlementKeys: FeatureEntitlementKey[];
+}
+
+export const DEFAULT_SUBSCRIPTION_PLANS: readonly SubscriptionPlanDefinition[] = [
+  {
+    slug: "free",
+    name: "Basic",
+    tagline: "Core global community & mentorship marketplace access",
+    description:
+      "Professional profiles, social feed, messaging, mentor discovery, free mentorship, and paid booking access.",
+    monthlyPriceCents: 0,
+    annualPriceCents: 0,
+    currency: "USD",
+    commissionBps: BASIC_COMMISSION_BPS,
+    isCustomPricing: false,
+    isActive: true,
+    features: [
+      "Professional profile & social feed (posts, likes, comments)",
+      "Direct messaging, voice/video calls & public communities",
+      "Mentor discovery, mentorship requests & paid bookings",
+      "Mentors can earn on paid sessions without Pro (15% commission)",
+    ],
+    entitlementKeys: [
+      "mentee.basic_discovery",
+      "mentee.free_mentorship",
+      "mentee.paid_booking",
+      "mentor.earn_paid_mentorship",
+    ],
+  },
+  {
+    slug: "plus",
+    name: "Interlink Plus",
+    tagline: "For mentees and career-focused members",
+    description:
+      "Accelerate growth with intelligent mentor matching, priority requests, guided career roadmaps, and workshops.",
+    monthlyPriceCents: 499,
+    annualPriceCents: 4999,
+    currency: "USD",
+    commissionBps: BASIC_COMMISSION_BPS,
+    isCustomPricing: false,
+    isActive: true,
+    features: [
+      "Advanced mentor matching & compatibility insights",
+      "Priority mentorship requests queue placement",
+      "Structured career roadmaps & progress tracking",
+      "Premium communities, exclusive resources & live workshops",
+    ],
+    entitlementKeys: [
+      "mentee.basic_discovery",
+      "mentee.free_mentorship",
+      "mentee.paid_booking",
+      "mentee.advanced_matching",
+      "mentee.priority_requests",
+      "mentee.career_roadmaps",
+      "mentee.premium_communities",
+      "mentee.exclusive_resources",
+      "mentee.workshops",
+      "mentee.progress_tracking",
+      "mentor.earn_paid_mentorship",
+    ],
+  },
+  {
+    slug: "pro",
+    name: "Interlink Pro",
+    tagline: "For mentors and professional creators",
+    description:
+      "Lower 12% marketplace commission, featured mentor eligibility, mentorship packages, group cohorts, and analytics.",
+    monthlyPriceCents: 999,
+    annualPriceCents: 9999,
+    currency: "USD",
+    commissionBps: PRO_COMMISSION_BPS,
+    isCustomPricing: false,
+    isActive: true,
+    features: [
+      "Reduced 12% commission (keep 88% of paid sessions, packages & cohorts)",
+      "Enhanced mentor profile & featured mentor eligibility",
+      "Mentorship packages, booking management & group cohort tools",
+      "Advanced analytics, revenue insights & all Plus mentee benefits",
+    ],
+    entitlementKeys: [
+      "mentee.basic_discovery",
+      "mentee.free_mentorship",
+      "mentee.paid_booking",
+      "mentee.advanced_matching",
+      "mentee.priority_requests",
+      "mentee.career_roadmaps",
+      "mentee.premium_communities",
+      "mentee.exclusive_resources",
+      "mentee.workshops",
+      "mentee.progress_tracking",
+      "mentor.earn_paid_mentorship",
+      "mentor.enhanced_profile",
+      "mentor.featured_eligible",
+      "mentor.advanced_analytics",
+      "mentor.mentorship_packages",
+      "mentor.booking_management",
+      "mentor.group_mentorship_tools",
+      "mentor.revenue_insights",
+      "mentor.reduced_commission",
+    ],
+  },
+  {
+    slug: "organisation",
+    name: "Organisations",
+    tagline: "Custom enterprise & institutional mentorship programmes",
+    description:
+      "Employee mentorship, private communities, cohort programme management, and executive outcomes reporting.",
+    monthlyPriceCents: 0,
+    annualPriceCents: 0,
+    currency: "USD",
+    commissionBps: PRO_COMMISSION_BPS,
+    isCustomPricing: true,
+    isActive: true,
+    features: [
+      "Dedicated employee & institutional mentorship matching",
+      "Private branded communities & cohort spaces",
+      "Programme administration, seat management & SLA",
+      "Executive participation & outcome reporting",
+    ],
+    entitlementKeys: [
+      "mentee.basic_discovery",
+      "mentee.free_mentorship",
+      "mentee.paid_booking",
+      "mentee.advanced_matching",
+      "mentee.priority_requests",
+      "mentee.career_roadmaps",
+      "mentee.premium_communities",
+      "mentee.exclusive_resources",
+      "mentee.workshops",
+      "mentee.progress_tracking",
+      "mentor.earn_paid_mentorship",
+      "mentor.enhanced_profile",
+      "mentor.featured_eligible",
+      "mentor.advanced_analytics",
+      "mentor.mentorship_packages",
+      "mentor.booking_management",
+      "mentor.group_mentorship_tools",
+      "mentor.revenue_insights",
+      "mentor.reduced_commission",
+      "org.employee_mentorship",
+      "org.private_communities",
+      "org.programme_management",
+      "org.reporting",
+    ],
+  },
+];
+
+export interface ResolvedUserEntitlements {
+  userId: string;
+  roles: UserRole[];
+  canActAsMentor: boolean;
+  canActAsMentee: boolean;
+  effectivePlanSlug: MembershipTier;
+  effectivePlanName: string;
+  subscriptionStatus: SubscriptionStatus | "free";
+  billingInterval: SubscriptionBillingInterval | null;
+  cancelAtPeriodEnd: boolean;
+  currentPeriodEnd: string | null;
+  trialEndsAt: string | null;
+  hasPaidAccess: boolean;
+  commissionBps: number;
+  mentorSharePercent: number;
+  commissionPercent: number;
+  organisation: {
+    id: string;
+    name: string;
+    role: string;
+  } | null;
+  features: FeatureEntitlementKey[];
 }
 
 export const ADMIN_ROLES: readonly UserRole[] = [
@@ -224,9 +521,15 @@ export interface PublicMentorSummary {
   activeMenteeCount: number;
   pricingMode: MentorshipPricingMode;
   offersFreeMentorship: boolean;
+  pricingCurrency?: string;
+  hourlyRateCents?: number | null;
+  sessionRateCents?: number | null;
+  monthlyRateCents?: number | null;
   hourlyRateNgn: number | null;
   sessionRateNgn: number | null;
   monthlyRateNgn: number | null;
+  isFeaturedMentor?: boolean;
+  mentorPlanSlug?: MembershipTier;
   profileCompletion: number;
   location: string | null;
   updatedAt: string;
@@ -277,6 +580,11 @@ export interface MentorshipGroupSummary {
   name: string;
   description: string;
   topic: string;
+  groupKind?: "community" | "cohort";
+  isPaid?: boolean;
+  priceCents?: number;
+  currency?: string;
+  isPremiumOnly?: boolean;
   inviteCode?: string | null;
   isDiscoverable: boolean;
   requireApproval: boolean;

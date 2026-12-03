@@ -1,5 +1,11 @@
 import { and, eq } from "drizzle-orm";
-import { getDb, mentorshipGroupMembers, mentorshipGroups } from "@interlink/database";
+import { hasEntitlement, resolveUserEntitlements } from "@interlink/billing";
+import {
+  getDb,
+  mentorshipGroupMembers,
+  mentorshipGroups,
+  mentorshipTransactions,
+} from "@interlink/database";
 import { uuidSchema } from "@interlink/validation";
 import { apiError, ensureDatabaseConfigured, handleRouteError, ok } from "@/lib/api/http";
 import { getCurrentUser } from "@/lib/auth/session";
@@ -31,6 +37,37 @@ export async function POST(
     if (!group) return apiError("Group not found.", 404);
     if (!group.isDiscoverable && group.mentorId !== user.id) {
       return apiError("This group requires a direct invitation link.", 403);
+    }
+
+    if (group.isPremiumOnly && group.mentorId !== user.id) {
+      const entitlements = await resolveUserEntitlements(user.id);
+      if (!hasEntitlement(entitlements, "mentee.premium_communities")) {
+        return apiError(
+          "This premium community requires Interlink Plus, Pro, or an Organisation membership.",
+          402,
+        );
+      }
+    }
+
+    if (group.isPaid && group.priceCents > 0 && group.mentorId !== user.id) {
+      const [paidCohortTx] = await db
+        .select({ id: mentorshipTransactions.id })
+        .from(mentorshipTransactions)
+        .where(
+          and(
+            eq(mentorshipTransactions.groupId, id),
+            eq(mentorshipTransactions.menteeId, user.id),
+            eq(mentorshipTransactions.status, "completed"),
+          ),
+        )
+        .limit(1);
+
+      if (!paidCohortTx) {
+        return apiError(
+          "Paid cohort enrollment requires verified checkout payment first.",
+          402,
+        );
+      }
     }
 
     const [existing] = await db

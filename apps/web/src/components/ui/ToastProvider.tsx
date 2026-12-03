@@ -26,8 +26,21 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const pushToast = useCallback((toast: Omit<ToastItem, "id">) => {
+    const normalizeText = (val: unknown): string | undefined => {
+      if (val === undefined || val === null) return undefined;
+      if (typeof val === "string") return val;
+      if (typeof val === "object" && "message" in val && typeof (val as { message?: unknown }).message === "string") {
+        return (val as { message: string }).message;
+      }
+      return String(val);
+    };
+    const safeToast: Omit<ToastItem, "id"> = {
+      ...toast,
+      title: normalizeText(toast.title) ?? "Notification",
+      description: normalizeText(toast.description),
+    };
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    setToasts((prev) => [...prev, { ...toast, id }]);
+    setToasts((prev) => [...prev, { ...safeToast, id }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id));
     }, 4500);

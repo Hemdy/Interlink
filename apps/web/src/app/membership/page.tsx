@@ -1,67 +1,142 @@
-import { count, eq } from "drizzle-orm";
-import { getDb, isDatabaseConfigured, membershipTierInterests } from "@interlink/database";
+import { desc, eq } from "drizzle-orm";
+import {
+  getConfiguredPaymentProviders,
+  listSubscriptionPlans,
+  resolveUserEntitlements,
+} from "@interlink/billing";
+import {
+  getDb,
+  isDatabaseConfigured,
+  paymentInvoices,
+  userSubscriptions,
+} from "@interlink/database";
 import { PublicShell } from "@/components/layout/PublicShell";
 import { InteractiveMatteHero } from "@/components/ui/InteractiveMatteHero";
 import { MembershipClient } from "@/features/membership/ui/MembershipClient";
 import { getCurrentUser } from "@/lib/auth/session";
 
+export const dynamic = "force-dynamic";
+
 export default async function MembershipPage() {
   const user = await getCurrentUser();
   const db = isDatabaseConfigured() ? getDb() : null;
 
-  const counts = { free: 0, plus: 0, pro: 0 };
-  let userTier: string | null = null;
+  const [plans, entitlements] = await Promise.all([
+    listSubscriptionPlans(),
+    user ? resolveUserEntitlements(user.id) : Promise.resolve(null),
+  ]);
 
-  if (db) {
+  let subscription: {
+    id: string;
+    planSlug: string;
+    status: string;
+    billingInterval: string;
+    provider: string;
+    currency: string;
+    amountCents: number;
+    currentPeriodStart: string | null;
+    currentPeriodEnd: string | null;
+    trialEndsAt: string | null;
+    cancelAtPeriodEnd: boolean;
+    cancelledAt: string | null;
+  } | null = null;
+
+  let invoices: Array<{
+    id: string;
+    invoiceNumber: string;
+    kind: string;
+    status: string;
+    currency: string;
+    amountCents: number;
+    description: string;
+    issuedAt: string;
+    paidAt: string | null;
+  }> = [];
+
+  if (db && user) {
     try {
-      const [grouped, mine] = await Promise.all([
+      const [subRows, invoiceRows] = await Promise.all([
         db
-          .select({ tier: membershipTierInterests.tier, total: count() })
-          .from(membershipTierInterests)
-          .groupBy(membershipTierInterests.tier),
-        user
-          ? db
-              .select({ tier: membershipTierInterests.tier })
-              .from(membershipTierInterests)
-              .where(eq(membershipTierInterests.userId, user.id))
-              .limit(1)
-          : Promise.resolve([]),
+          .select()
+          .from(userSubscriptions)
+          .where(eq(userSubscriptions.userId, user.id))
+          .limit(1),
+        db
+          .select()
+          .from(paymentInvoices)
+          .where(eq(paymentInvoices.userId, user.id))
+          .orderBy(desc(paymentInvoices.issuedAt))
+          .limit(20),
       ]);
 
-      for (const row of grouped) {
-        counts[row.tier] = Number(row.total);
+      const sub = subRows[0];
+      if (sub) {
+        subscription = {
+          id: sub.id,
+          planSlug: sub.planSlug,
+          status: sub.status,
+          billingInterval: sub.billingInterval,
+          provider: sub.provider,
+          currency: sub.currency,
+          amountCents: sub.unitAmountCents,
+          currentPeriodStart: sub.currentPeriodStart?.toISOString() ?? null,
+          currentPeriodEnd: sub.currentPeriodEnd?.toISOString() ?? null,
+          trialEndsAt: sub.trialEndsAt?.toISOString() ?? null,
+          cancelAtPeriodEnd: sub.cancelAtPeriodEnd,
+          cancelledAt: sub.cancelledAt?.toISOString() ?? null,
+        };
       }
-      userTier = mine[0]?.tier ?? null;
+
+      invoices = invoiceRows.map((inv) => ({
+        id: inv.id,
+        invoiceNumber: inv.invoiceNumber,
+        kind: inv.kind,
+        status: inv.status,
+        currency: inv.currency,
+        amountCents: inv.amountPaidCents > 0 ? inv.amountPaidCents : inv.netAmountCents,
+        description:
+          inv.kind === "subscription"
+            ? "Interlink Plan Subscription"
+            : inv.kind === "refund"
+              ? `Refund (${inv.provider})`
+              : `Marketplace Payment (${inv.provider})`,
+        issuedAt: inv.issuedAt.toISOString(),
+        paidAt: inv.paidAt?.toISOString() ?? null,
+      }));
     } catch {
-      // Fall back gracefully if query fails
+      // Fail gracefully if billing tables are unavailable
     }
   }
 
   return (
     <PublicShell user={user}>
       <InteractiveMatteHero>
-        <div className="mx-auto max-w-[1160px] px-6 sm:px-10">
+        <div className="mx-auto max-w-[1360px] px-6 sm:px-10">
           <div className="animate-hero-up">
             <p className="text-xs font-semibold uppercase tracking-[0.18em] text-interlink-forest">
-              Membership &amp; Marketplace Access
+              Interlink Plans &amp; Global Marketplace Pricing
             </p>
             <h1 className="mt-3 font-display text-3xl font-light text-interlink-ink sm:text-4xl lg:text-[42px]">
-              Accessible community mentorship first — built to scale career outcomes.
+              One professional identity — free core networking, flexible mentorship monetisation.
             </h1>
             <p className="mt-4 max-w-2xl text-base leading-relaxed text-interlink-muted">
-              Free profiles, community participation, and access to free mentorship stay open to all
-              members. Explore our proposed Plus and Pro tiers alongside flexible mentor packages.
+              Every account can mentor and be mentored. Core networking and free mentorship stay 0%
+              commission, Basic mentors can earn on paid bookings immediately, and Interlink Plus,
+              Pro, and Organisation plans unlock career acceleration and lower platform fees.
             </p>
           </div>
         </div>
       </InteractiveMatteHero>
 
-      <section className="bg-interlink-app-bg py-16">
-        <div className="mx-auto max-w-[1160px] px-6 sm:px-10">
+      <section className="bg-interlink-app-bg py-14">
+        <div className="mx-auto max-w-[1360px] px-6 sm:px-10">
           <MembershipClient
             user={user}
-            initialCounts={counts}
-            initialUserTier={userTier}
+            plans={plans}
+            initialEntitlements={entitlements}
+            initialSubscription={subscription}
+            initialInvoices={invoices}
+            providers={getConfiguredPaymentProviders()}
           />
         </div>
       </section>

@@ -1,13 +1,17 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { formatDate } from "@interlink/utils";
+import { useRouter, useSearchParams } from "next/navigation";
+import { formatCurrencyFromCents, formatDate } from "@interlink/utils";
 import type { MentorshipGroupSummary } from "@interlink/types";
+
+type MentorshipGroupKind = "group_mentorship" | "cohort" | "community";
 import {
   ChevronRight,
   Compass,
+  CreditCard,
+  Crown,
   Link2,
   PhoneCall,
   Plus,
@@ -40,14 +44,21 @@ export function MentorshipsAndGroupsClient({
   initialMyGroups,
   initialDiscoverableGroups,
   section = "all",
+  canCreatePaidGroups = false,
+  canJoinPremiumCommunities = false,
+  providers = { stripe: false, paystack: false },
 }: {
   isMentor: boolean;
   mentorshipsList: MentorshipListCardItem[];
   initialMyGroups: MentorshipGroupSummary[];
   initialDiscoverableGroups: MentorshipGroupSummary[];
   section?: "mentorships" | "groups" | "all";
+  canCreatePaidGroups?: boolean;
+  canJoinPremiumCommunities?: boolean;
+  providers?: { stripe: boolean; paystack: boolean };
 }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { pushToast } = useToast();
 
   const [myGroups, setMyGroups] = useState<MentorshipGroupSummary[]>(initialMyGroups);
@@ -68,6 +79,72 @@ export function MentorshipsAndGroupsClient({
   const [maxMembers, setMaxMembers] = useState("25");
   const [isDiscoverable, setIsDiscoverable] = useState(true);
   const [requireApproval, setRequireApproval] = useState(false);
+  const [groupKind, setGroupKind] = useState<MentorshipGroupKind>("group_mentorship");
+  const [isPaid, setIsPaid] = useState(false);
+  const [priceUsd, setPriceUsd] = useState("29");
+  const [isPremiumOnly, setIsPremiumOnly] = useState(false);
+
+  useEffect(() => {
+    const checkoutState = searchParams.get("checkout");
+    const providerParam = searchParams.get("provider");
+    const sessionId = searchParams.get("session_id");
+    const reference = searchParams.get("reference") || searchParams.get("trxref");
+
+    if (checkoutState === "cancelled") {
+      pushToast({ kind: "error", title: "Cohort checkout cancelled" });
+      router.replace("/groups");
+      return;
+    }
+
+    if (
+      checkoutState === "success" &&
+      (providerParam === "stripe" || providerParam === "paystack") &&
+      (sessionId || reference)
+    ) {
+      let active = true;
+      fetch("/api/v1/billing/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: providerParam,
+          ...(sessionId ? { sessionId } : {}),
+          ...(reference ? { reference } : {}),
+        }),
+      })
+        .then(async (res) => {
+          const payload = (await res.json().catch(() => ({}))) as {
+            error?: string | { message?: string };
+          };
+          if (!res.ok) {
+            const msg =
+              typeof payload.error === "string"
+                ? payload.error
+                : payload.error?.message || "Unable to verify cohort payment.";
+            throw new Error(msg);
+          }
+          if (!active) return;
+          pushToast({
+            kind: "success",
+            title: "Cohort payment verified",
+            description: "You have been enrolled in the mentorship group.",
+          });
+          await refreshGroupsList();
+          router.replace("/groups");
+        })
+        .catch((err) => {
+          if (!active) return;
+          pushToast({
+            kind: "error",
+            title: "Verification failed",
+            description: err instanceof Error ? err.message : "Could not verify payment.",
+          });
+        });
+
+      return () => {
+        active = false;
+      };
+    }
+  }, [searchParams, pushToast, router]);
 
   async function refreshGroupsList() {
     try {
@@ -102,6 +179,11 @@ export function MentorshipsAndGroupsClient({
           maxMembers: Number.parseInt(maxMembers, 10) || 25,
           isDiscoverable,
           requireApproval,
+          groupKind,
+          isPaid,
+          priceCents: isPaid ? Math.max(100, Math.round((Number.parseFloat(priceUsd) || 0) * 100)) : 0,
+          currency: "USD",
+          isPremiumOnly,
         }),
       });
       const json = (await res.json()) as {
@@ -185,6 +267,45 @@ export function MentorshipsAndGroupsClient({
       }
     } catch {
       pushToast({ kind: "error", title: "Network error joining group" });
+    } finally {
+      setJoiningGroupId(null);
+    }
+  }
+
+  async function handlePaidGroupCheckout(
+    group: MentorshipGroupSummary,
+    provider: "stripe" | "paystack",
+  ) {
+    setJoiningGroupId(group.id);
+    try {
+      const res = await fetch("/api/v1/billing/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: group.groupKind === "cohort" ? "paid_cohort" : "group_mentorship",
+          groupId: group.id,
+          provider,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: { checkoutUrl?: string };
+        error?: string | { message?: string };
+        checkoutUrl?: string;
+      };
+      const checkoutUrl = json.data?.checkoutUrl ?? json.checkoutUrl;
+      const errMessage =
+        typeof json.error === "string" ? json.error : json.error?.message;
+      if (!res.ok || !checkoutUrl) {
+        pushToast({
+          kind: "error",
+          title: "Cohort checkout unavailable",
+          description: errMessage || "Configure payment keys or try another gateway.",
+        });
+        return;
+      }
+      window.location.href = checkoutUrl;
+    } catch {
+      pushToast({ kind: "error", title: "Network error launching checkout" });
     } finally {
       setJoiningGroupId(null);
     }
@@ -357,16 +478,28 @@ export function MentorshipsAndGroupsClient({
                           {group.name}
                         </h4>
                       </div>
-                      <Badge tone="neutral">
-                        {group.activeMemberCount}/{group.maxMembers} members
-                      </Badge>
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {group.isPaid && (group.priceCents ?? 0) > 0 && (
+                          <Badge tone="gold">
+                            {formatCurrencyFromCents(group.priceCents ?? 0, group.currency)}
+                          </Badge>
+                        )}
+                        {group.isPremiumOnly && (
+                          <Badge tone="info">
+                            <Crown className="mr-1 h-3 w-3" /> Plus+
+                          </Badge>
+                        )}
+                        <Badge tone="neutral">
+                          {group.activeMemberCount}/{group.maxMembers} members
+                        </Badge>
+                      </div>
                     </div>
                     <p className="mt-2 line-clamp-2 text-xs leading-relaxed text-interlink-muted">
                       {group.description}
                     </p>
                   </div>
 
-                  <div className="mt-4 flex items-center justify-between gap-2 pt-2">
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 pt-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <UserAvatar
                         src={group.mentorImage}
@@ -378,14 +511,40 @@ export function MentorshipsAndGroupsClient({
                         {group.mentorName}
                       </span>
                     </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      loading={joiningGroupId === group.id}
-                      onClick={() => void handleJoinDiscoverableGroup(group.id)}
-                    >
-                      {group.requireApproval ? "Request Join" : "Join Group"}
-                    </Button>
+                    {group.isPaid && (group.priceCents ?? 0) > 0 ? (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          type="button"
+                          size="sm"
+                          loading={joiningGroupId === group.id}
+                          onClick={() =>
+                            void handlePaidGroupCheckout(
+                              group,
+                              providers.stripe ? "stripe" : "paystack",
+                            )
+                          }
+                        >
+                          <CreditCard className="mr-1 h-3.5 w-3.5" />
+                          Enroll ({formatCurrencyFromCents(group.priceCents ?? 0, group.currency)})
+                        </Button>
+                      </div>
+                    ) : group.isPremiumOnly && !canJoinPremiumCommunities ? (
+                      <Link
+                        href="/membership"
+                        className="inline-flex h-8 items-center rounded-full border border-interlink-border px-3 text-xs font-semibold text-interlink-forest hover:border-interlink-forest"
+                      >
+                        Plus Required →
+                      </Link>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        loading={joiningGroupId === group.id}
+                        onClick={() => void handleJoinDiscoverableGroup(group.id)}
+                      >
+                        {group.requireApproval ? "Request Join" : "Join Group"}
+                      </Button>
+                    )}
                   </div>
                 </Card>
               ))}
@@ -645,6 +804,103 @@ export function MentorshipsAndGroupsClient({
                   }`}
                 />
               </button>
+            </div>
+
+            <div className="border-t border-interlink-border/50 pt-3 space-y-3">
+              <label className="block text-xs font-semibold text-interlink-ink">
+                Group Format
+                <select
+                  value={groupKind}
+                  onChange={(e) => setGroupKind(e.target.value as MentorshipGroupKind)}
+                  className="mt-1 w-full rounded-xl border border-interlink-border bg-interlink-surface px-3 py-2 text-xs text-interlink-ink"
+                >
+                  <option value="group_mentorship">Group Mentorship Room</option>
+                  <option value="cohort">Structured Cohort</option>
+                  <option value="community">Community Room</option>
+                </select>
+              </label>
+
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-interlink-ink">
+                    Paid Cohort / Group Mentorship (Pro &amp; Org)
+                  </p>
+                  <p className="text-[11px] text-interlink-muted">
+                    Charge USD admission with 12% platform fee (88% payout to you).
+                  </p>
+                </div>
+                {canCreatePaidGroups ? (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isPaid}
+                    onClick={() => setIsPaid((prev) => !prev)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-ring ${
+                      isPaid ? "bg-interlink-forest" : "bg-interlink-border"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                        isPaid ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                ) : (
+                  <Link
+                    href="/membership"
+                    className="shrink-0 rounded-full border border-interlink-border px-2.5 py-1 text-[11px] font-semibold text-interlink-forest hover:border-interlink-forest"
+                  >
+                    Pro Plan →
+                  </Link>
+                )}
+              </div>
+
+              {isPaid && canCreatePaidGroups && (
+                <Input
+                  label="Cohort Enrollment Price ($ USD)"
+                  type="number"
+                  min={1}
+                  step="1"
+                  value={priceUsd}
+                  onChange={(e) => setPriceUsd(e.target.value)}
+                  required
+                />
+              )}
+
+              <div className="flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-interlink-ink">
+                    Premium Community Only (Plus / Pro)
+                  </p>
+                  <p className="text-[11px] text-interlink-muted">
+                    Restrict access to Plus, Pro, and Organisation members.
+                  </p>
+                </div>
+                {canCreatePaidGroups ? (
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isPremiumOnly}
+                    onClick={() => setIsPremiumOnly((prev) => !prev)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-ring ${
+                      isPremiumOnly ? "bg-interlink-forest" : "bg-interlink-border"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                        isPremiumOnly ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
+                ) : (
+                  <Link
+                    href="/membership"
+                    className="shrink-0 rounded-full border border-interlink-border px-2.5 py-1 text-[11px] font-semibold text-interlink-forest hover:border-interlink-forest"
+                  >
+                    Pro Plan →
+                  </Link>
+                )}
+              </div>
             </div>
           </div>
 

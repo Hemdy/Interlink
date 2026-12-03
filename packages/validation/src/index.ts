@@ -4,18 +4,24 @@ import {
   AVAILABILITY_STATUSES,
   BILLING_CADENCES,
   COMMUNITY_POST_TYPES,
+  FEATURE_ENTITLEMENT_KEYS,
   GOAL_STATUSES,
+  MARKETPLACE_TRANSACTION_KINDS,
   MEMBERSHIP_TIERS,
   MENTORSHIP_PRICING_MODES,
   MENTORSHIP_STATUSES,
   MILESTONE_STATUSES,
   NOTIFICATION_TYPES,
+  PAYOUT_STATUSES,
   PROFILE_VISIBILITIES,
   REPORT_REASONS,
   REPORT_STATUSES,
   RESOURCE_TYPES,
   SESSION_PREFERENCES,
   SESSION_STATUSES,
+  SUBSCRIPTION_BILLING_INTERVALS,
+  SUBSCRIPTION_STATUSES,
+  SUPPORTED_DISPLAY_CURRENCIES,
   USER_ROLES,
   VERIFICATION_STATUSES,
 } from "@interlink/types";
@@ -31,6 +37,12 @@ export const mentorshipStatusSchema = z.enum(MENTORSHIP_STATUSES);
 export const pricingModeSchema = z.enum(MENTORSHIP_PRICING_MODES);
 export const billingCadenceSchema = z.enum(BILLING_CADENCES);
 export const membershipTierSchema = z.enum(MEMBERSHIP_TIERS);
+export const subscriptionStatusSchema = z.enum(SUBSCRIPTION_STATUSES);
+export const subscriptionBillingIntervalSchema = z.enum(SUBSCRIPTION_BILLING_INTERVALS);
+export const marketplaceTransactionKindSchema = z.enum(MARKETPLACE_TRANSACTION_KINDS);
+export const payoutStatusSchema = z.enum(PAYOUT_STATUSES);
+export const displayCurrencySchema = z.enum(SUPPORTED_DISPLAY_CURRENCIES);
+export const entitlementKeySchema = z.enum(FEATURE_ENTITLEMENT_KEYS);
 export const goalStatusSchema = z.enum(GOAL_STATUSES);
 export const milestoneStatusSchema = z.enum(MILESTONE_STATUSES);
 export const sessionStatusSchema = z.enum(SESSION_STATUSES);
@@ -161,6 +173,10 @@ export const mentorProfileSchema = z
     maximumMentees: z.coerce.number().int().min(1).max(25).default(3),
     pricingMode: pricingModeSchema.default("free"),
     offersFreeMentorship: z.boolean().default(true),
+    pricingCurrency: displayCurrencySchema.default("USD"),
+    hourlyRateCents: z.coerce.number().int().min(100).max(1000000).optional().nullable(),
+    sessionRateCents: z.coerce.number().int().min(100).max(1000000).optional().nullable(),
+    monthlyRateCents: z.coerce.number().int().min(100).max(5000000).optional().nullable(),
     hourlyRateNgn: z.coerce.number().int().min(1000).max(5000000).optional().nullable(),
     sessionRateNgn: z.coerce.number().int().min(1000).max(5000000).optional().nullable(),
     monthlyRateNgn: z.coerce.number().int().min(1000).max(10000000).optional().nullable(),
@@ -171,11 +187,18 @@ export const mentorProfileSchema = z
   .refine(
     (data) => {
       if (data.pricingMode === "free") return true;
-      return Boolean(data.hourlyRateNgn || data.sessionRateNgn || data.monthlyRateNgn);
+      return Boolean(
+        data.hourlyRateCents ||
+          data.sessionRateCents ||
+          data.monthlyRateCents ||
+          data.hourlyRateNgn ||
+          data.sessionRateNgn ||
+          data.monthlyRateNgn,
+      );
     },
     {
-      message: "Set at least one NGN rate (hourly, per-session, or monthly) when paid mentorship is enabled.",
-      path: ["sessionRateNgn"],
+      message: "Set at least one rate (hourly, per-session, or monthly) when paid mentorship is enabled.",
+      path: ["sessionRateCents"],
     },
   );
 
@@ -221,6 +244,7 @@ export const createMentorshipRequestSchema = z.object({
   relevantBackground: z.string().trim().max(1500).optional().nullable(),
   sessionPreference: sessionPreferenceSchema.default("online"),
   billingCadence: billingCadenceSchema.default("free"),
+  isPriorityRequest: z.boolean().default(false),
   selectedSlotSummary: z.string().trim().max(160).optional().nullable(),
 });
 
@@ -445,6 +469,11 @@ export const createGroupSchema = z.object({
   name: z.string().trim().min(3, "Group name must be at least 3 characters.").max(140),
   description: z.string().trim().min(10, "Describe your group purpose (min 10 characters).").max(1500),
   topic: z.string().trim().min(2).max(80).default("Mentorship"),
+  groupKind: z.enum(["community", "cohort"]).default("community"),
+  isPaid: z.boolean().default(false),
+  priceCents: z.coerce.number().int().min(0).max(5000000).default(0),
+  currency: displayCurrencySchema.default("USD"),
+  isPremiumOnly: z.boolean().default(false),
   isDiscoverable: z.boolean().default(true),
   requireApproval: z.boolean().default(false),
   maxMembers: z.coerce.number().int().min(2).max(200).default(25),
@@ -454,6 +483,11 @@ export const updateGroupSchema = z.object({
   name: z.string().trim().min(3).max(140).optional(),
   description: z.string().trim().min(10).max(1500).optional(),
   topic: z.string().trim().min(2).max(80).optional(),
+  groupKind: z.enum(["community", "cohort"]).optional(),
+  isPaid: z.boolean().optional(),
+  priceCents: z.coerce.number().int().min(0).max(5000000).optional(),
+  currency: displayCurrencySchema.optional(),
+  isPremiumOnly: z.boolean().optional(),
   isDiscoverable: z.boolean().optional(),
   requireApproval: z.boolean().optional(),
   maxMembers: z.coerce.number().int().min(2).max(200).optional(),
@@ -504,4 +538,116 @@ export const updateDirectCallSchema = z.object({
   action: z.enum(["offer", "answer", "candidate", "decline", "cancel", "end"]),
   sdp: callSdpSchema.optional().nullable(),
   candidate: callCandidateSchema.optional().nullable(),
+});
+
+export const paymentProviderSchema = z.enum(["stripe", "paystack"]);
+
+export const createSubscriptionCheckoutSchema = z.object({
+  planSlug: z.enum(["plus", "pro"]),
+  billingInterval: z.enum(["month", "year"]).default("month"),
+  provider: paymentProviderSchema.default("stripe"),
+  displayCurrency: displayCurrencySchema.default("USD"),
+});
+
+export const manageSubscriptionSchema = z.object({
+  action: z.enum(["upgrade", "downgrade", "cancel", "resume", "switch_interval"]),
+  targetPlanSlug: z.enum(["free", "plus", "pro"]).optional(),
+  billingInterval: z.enum(["month", "year"]).optional(),
+  provider: paymentProviderSchema.optional(),
+});
+
+export const verifyPaymentSchema = z.object({
+  provider: paymentProviderSchema,
+  sessionId: z.string().trim().max(240).optional(),
+  reference: z.string().trim().max(240).optional(),
+});
+
+export const createMarketplaceCheckoutSchema = z.object({
+  kind: z.enum(["one_on_one_session", "monthly_package", "group_mentorship", "paid_cohort"]),
+  transactionId: uuidSchema.optional(),
+  groupId: uuidSchema.optional(),
+  provider: paymentProviderSchema.default("stripe"),
+  displayCurrency: displayCurrencySchema.default("USD"),
+});
+
+export const mentorPayoutAccountSchema = z.object({
+  provider: z.enum(["stripe_connect", "paystack_transfer", "bank_transfer"]).default("stripe_connect"),
+  currency: displayCurrencySchema.default("USD"),
+  accountHolderName: z.string().trim().min(2, "Account holder name is required.").max(160),
+  bankName: z.string().trim().max(140).optional().nullable(),
+  accountNumber: z.string().trim().min(4).max(34).optional().nullable(),
+  bankCode: z.string().trim().max(40).optional().nullable(),
+  stripeAccountId: z.string().trim().max(160).optional().nullable(),
+});
+
+export const organisationInquirySchema = z.object({
+  companyName: z.string().trim().min(2, "Organisation name is required.").max(180),
+  contactEmail: emailSchema,
+  fullName: z.string().trim().min(2, "Contact name is required.").max(160),
+  teamSize: z.coerce.number().int().min(5).max(50000).default(25),
+  notes: z.string().trim().max(1500).optional().nullable(),
+});
+
+export const adminUpdatePlanSchema = z.object({
+  name: z.string().trim().min(2).max(120).optional(),
+  tagline: z.string().trim().max(240).optional(),
+  description: z.string().trim().max(1500).optional(),
+  monthlyPriceCents: z.coerce.number().int().min(0).max(500000).optional(),
+  annualPriceCents: z.coerce.number().int().min(0).max(5000000).optional(),
+  commissionBps: z.coerce.number().int().min(0).max(5000).optional(),
+  isCustomPricing: z.boolean().optional(),
+  isActive: z.boolean().optional(),
+  features: z.array(z.string().trim().min(1).max(240)).max(20).optional(),
+  entitlementKeys: z.array(entitlementKeySchema).optional(),
+  stripeMonthlyPriceId: z.string().trim().max(160).optional().nullable(),
+  stripeAnnualPriceId: z.string().trim().max(160).optional().nullable(),
+  paystackMonthlyPlanCode: z.string().trim().max(160).optional().nullable(),
+  paystackAnnualPlanCode: z.string().trim().max(160).optional().nullable(),
+});
+
+export const adminManageUserSubscriptionSchema = z.object({
+  userId: uuidSchema,
+  planSlug: membershipTierSchema,
+  status: subscriptionStatusSchema,
+  billingInterval: subscriptionBillingIntervalSchema.default("month"),
+  periodDays: z.coerce.number().int().min(1).max(3650).default(30),
+  cancelAtPeriodEnd: z.boolean().default(false),
+});
+
+export const adminCreateOrganisationSchema = z.object({
+  name: z.string().trim().min(2, "Organisation name is required.").max(180),
+  contactEmail: emailSchema,
+  customPriceCents: z.coerce.number().int().min(0).max(100000000).default(0),
+  billingInterval: subscriptionBillingIntervalSchema.default("year"),
+  currency: displayCurrencySchema.default("USD"),
+  seatLimit: z.coerce.number().int().min(1).max(50000).default(25),
+  status: subscriptionStatusSchema.default("active"),
+  contractNotes: z.string().trim().max(2000).optional().nullable(),
+  privateCommunitiesEnabled: z.boolean().default(true),
+  programmeReportingEnabled: z.boolean().default(true),
+});
+
+export const adminUpdateOrganisationSchema = adminCreateOrganisationSchema.partial();
+
+export const adminAssignOrganisationMemberSchema = z.object({
+  userEmail: emailSchema,
+  role: z.enum(["admin", "mentor", "member"]).default("member"),
+});
+
+export const adminRefundTransactionSchema = z.object({
+  transactionId: uuidSchema,
+  amountCents: z.coerce.number().int().min(1).optional(),
+  reason: z.string().trim().min(3, "Refund reason is required.").max(500),
+});
+
+export const adminCreatePayoutSchema = z.object({
+  mentorId: uuidSchema,
+  transactionIds: z.array(uuidSchema).min(1, "Select at least one settled transaction."),
+  provider: z.enum(["stripe_connect", "paystack_transfer", "bank_transfer"]).optional(),
+});
+
+export const adminUpdatePayoutSchema = z.object({
+  status: payoutStatusSchema,
+  providerTransferReference: z.string().trim().max(160).optional().nullable(),
+  failureReason: z.string().trim().max(500).optional().nullable(),
 });

@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "turbo run dev --parallel",
     "dev:web": "turbo run dev --filter=@interlink/web",
+    "dev:admin": "turbo run dev --filter=@interlink/admin",
     "dev:mobile": "pnpm --filter @interlink/mobile dev",
     "build": "turbo run build",
     "lint": "turbo run lint",

@@ -40,6 +40,64 @@ importers:
         specifier: ^8.72.1
         version: 8.72.1(eslint@10.14.0(jiti@2.7.0))(typescript@5.9.3)
 
+  apps/admin:
+    dependencies:
+      '@interlink/billing':
+        specifier: workspace:*
+        version: link:../../packages/billing
+      '@interlink/database':
+        specifier: workspace:*
+        version: link:../../packages/database
+      '@interlink/types':
+        specifier: workspace:*
+        version: link:../../packages/types
+      '@interlink/utils':
+        specifier: workspace:*
+        version: link:../../packages/utils
+      '@interlink/validation':
+        specifier: workspace:*
+        version: link:../../packages/validation
+      drizzle-orm:
+        specifier: ^0.44.7
+        version: 0.44.7(@neondatabase/serverless@1.2.0)
+      lucide-react:
+        specifier: ^1.72.0
+        version: 1.72.0(@types/react@19.3.0)(react@19.3.1)
+      next:
+        specifier: ^16.4.5
+        version: 16.4.5(@types/node@22.20.5)(babel-plugin-react-compiler@1.0.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
+      zod:
+        specifier: ^3.25.76
+        version: 3.25.76
+    devDependencies:
+      '@interlink/typescript-config':
+        specifier: workspace:*
+        version: link:../../packages/typescript-config
+      '@types/node':
+        specifier: ^22.18.6
+        version: 22.20.5
+      '@types/react':
+        specifier: 19.3.0
+        version: 19.3.0
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.0)
+      autoprefixer:
+        specifier: ^10.4.21
+        version: 10.6.2(postcss@8.5.32)
+      postcss:
+        specifier: ^8.5.6
+        version: 8.5.32
+      tailwindcss:
+        specifier: ^3.4.17
+        version: 3.4.19(tsx@4.23.15)(yaml@2.9.1)
+
   apps/mobile:
     dependencies:
       expo:
@@ -91,6 +149,9 @@ importers:
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.1167.0
         version: 3.1167.0
+      '@interlink/billing':
+        specifier: workspace:*
+        version: link:../../packages/billing
       '@interlink/database':
         specifier: workspace:*
         version: link:../../packages/database
@@ -152,6 +213,40 @@ importers:
       tailwindcss:
         specifier: ^3.4.17
         version: 3.4.19(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/billing:
+    dependencies:
+      '@interlink/database':
+        specifier: workspace:*
+        version: link:../database
+      '@interlink/types':
+        specifier: workspace:*
+        version: link:../types
+      '@interlink/utils':
+        specifier: workspace:*
+        version: link:../utils
+      '@interlink/validation':
+        specifier: workspace:*
+        version: link:../validation
+      drizzle-orm:
+        specifier: ^0.44.5
+        version: 0.44.7(@neondatabase/serverless@1.2.0)
+      server-only:
+        specifier: ^0.0.1
+        version: 0.0.1
+    devDependencies:
+      '@interlink/typescript-config':
+        specifier: workspace:*
+        version: link:../typescript-config
+      '@types/node':
+        specifier: ^22.18.6
+        version: 22.20.5
+      eslint:
+        specifier: ^10.14.0
+        version: 10.14.0(jiti@2.7.0)
+      typescript:
+        specifier: ^5.9.2
+        version: 5.9.3
 
   packages/database:
     dependencies:

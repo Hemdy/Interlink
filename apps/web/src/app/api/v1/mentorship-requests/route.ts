@@ -10,7 +10,9 @@ import {
   userBlocks,
   users,
 } from "@interlink/database";
-import { calculateMentorshipSplit } from "@interlink/types";
+import { hasEntitlement, resolveMentorCommissionBps, resolveUserEntitlements } from "@interlink/billing";
+import { calculateCommissionSplit } from "@interlink/types";
+import { convertCentsBetweenCurrencies, formatCurrencyFromCents } from "@interlink/utils";
 import { createMentorshipRequestSchema } from "@interlink/validation";
 import { apiError, created, ensureDatabaseConfigured, ok, parseBody } from "@/lib/api/http";
 import { getCurrentUser } from "@/lib/auth/session";
@@ -154,7 +156,14 @@ export async function POST(request: Request) {
   }
 
   const billingCadence = data.billingCadence ?? "free";
+  const menteeEntitlements = await resolveUserEntitlements(user.id);
+  const grantedPriority = Boolean(
+    data.isPriorityRequest && hasEntitlement(menteeEntitlements, "mentee.priority_requests"),
+  );
+
   let agreedAmountNgn = 0;
+  let agreedAmountCents = 0;
+  let currency = (mentorProfile.pricingCurrency || "USD").toUpperCase();
 
   if (billingCadence === "free") {
     if (mentorProfile.pricingMode === "paid" && !mentorProfile.offersFreeMentorship) {
@@ -167,16 +176,31 @@ export async function POST(request: Request) {
     if (mentorProfile.pricingMode === "free") {
       return apiError("This mentor only offers free mentorship.", 400);
     }
-    const rateMap = {
+    const rateCentsMap = {
+      hourly: mentorProfile.hourlyRateCents,
+      per_session: mentorProfile.sessionRateCents,
+      monthly: mentorProfile.monthlyRateCents,
+    } as const;
+    const rateNgnMap = {
       hourly: mentorProfile.hourlyRateNgn,
       per_session: mentorProfile.sessionRateNgn,
       monthly: mentorProfile.monthlyRateNgn,
     } as const;
-    const configuredRate = rateMap[billingCadence];
-    if (!configuredRate || configuredRate <= 0) {
+
+    const configuredCents = rateCentsMap[billingCadence];
+    const configuredNgn = rateNgnMap[billingCadence];
+
+    if (configuredCents && configuredCents > 0) {
+      agreedAmountCents = configuredCents;
+      const ngnMinor = convertCentsBetweenCurrencies(configuredCents, currency, "NGN");
+      agreedAmountNgn = Math.round(ngnMinor / 100);
+    } else if (configuredNgn && configuredNgn > 0) {
+      currency = "NGN";
+      agreedAmountNgn = configuredNgn;
+      agreedAmountCents = configuredNgn * 100;
+    } else {
       return apiError(`This mentor has not configured a ${billingCadence.replace("_", " ")} rate.`, 400);
     }
-    agreedAmountNgn = configuredRate;
   }
 
   const expiresAt = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000);
@@ -194,6 +218,9 @@ export async function POST(request: Request) {
       sessionPreference: data.sessionPreference,
       billingCadence,
       agreedAmountNgn,
+      currency,
+      agreedAmountCents,
+      isPriorityRequest: grantedPriority,
       selectedSlotSummary: data.selectedSlotSummary || null,
       status: "pending",
       expiresAt,
@@ -205,8 +232,10 @@ export async function POST(request: Request) {
   }
 
   let createdTransaction = null;
-  if (agreedAmountNgn > 0 && billingCadence !== "free") {
-    const split = calculateMentorshipSplit(agreedAmountNgn);
+  if (agreedAmountCents > 0 && billingCadence !== "free") {
+    const commissionBps = await resolveMentorCommissionBps(data.mentorId);
+    const splitCents = calculateCommissionSplit(agreedAmountCents, commissionBps);
+    const splitNgn = calculateCommissionSplit(agreedAmountNgn, commissionBps);
     const reference = `ILK-PAY-${randomUUID().replace(/-/g, "").slice(0, 12).toUpperCase()}`;
     const [tx] = await db
       .insert(mentorshipTransactions)
@@ -214,12 +243,17 @@ export async function POST(request: Request) {
         requestId: createdReq.id,
         mentorId: data.mentorId,
         menteeId: user.id,
+        transactionKind: billingCadence === "monthly" ? "monthly_package" : "one_on_one_session",
         billingCadence,
-        grossAmountNgn: split.grossAmountNgn,
-        platformFeeNgn: split.platformFeeNgn,
-        mentorPayoutNgn: split.mentorPayoutNgn,
-        currency: "NGN",
-        provider: "paystack",
+        commissionBps,
+        grossAmountCents: splitCents.grossCents,
+        platformFeeCents: splitCents.platformFeeCents,
+        mentorPayoutCents: splitCents.mentorPayoutCents,
+        grossAmountNgn: splitNgn.grossCents,
+        platformFeeNgn: splitNgn.platformFeeCents,
+        mentorPayoutNgn: splitNgn.mentorPayoutCents,
+        currency,
+        provider: currency === "NGN" ? "paystack" : "stripe",
         providerReference: reference,
         status: "pending_checkout",
       })
@@ -227,24 +261,27 @@ export async function POST(request: Request) {
     createdTransaction = tx ?? null;
   }
 
+  const formattedPrice =
+    agreedAmountCents > 0 ? formatCurrencyFromCents(agreedAmountCents, currency) : null;
+
   await db.insert(mentorshipRequestHistory).values({
     requestId: createdReq.id,
     actorId: user.id,
     previousStatus: null,
     newStatus: "pending",
     notes:
-      agreedAmountNgn > 0
-        ? `Paid mentorship request submitted (₦${agreedAmountNgn.toLocaleString("en-NG")} · ${billingCadence.replace("_", " ")}).`
+      formattedPrice
+        ? `Paid mentorship request submitted (${formattedPrice} · ${billingCadence.replace("_", " ")}).`
         : "Mentorship request submitted.",
   });
 
   await createNotification({
     userId: data.mentorId,
     type: "request_received",
-    title: "New Mentorship Request",
+    title: grantedPriority ? "Priority Mentorship Request" : "New Mentorship Request",
     message:
-      agreedAmountNgn > 0
-        ? `${user.firstName} ${user.lastName} requested a paid mentorship (${billingCadence.replace("_", " ")} · ₦${agreedAmountNgn.toLocaleString("en-NG")}).`
+      formattedPrice
+        ? `${user.firstName} ${user.lastName} requested a paid mentorship (${billingCadence.replace("_", " ")} · ${formattedPrice}).`
         : `${user.firstName} ${user.lastName} sent you a structured mentorship request.`,
     relatedEntityId: createdReq.id,
     actionUrl: "/requests",

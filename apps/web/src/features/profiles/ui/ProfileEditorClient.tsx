@@ -2,7 +2,12 @@
 
 import React, { useState } from "react";
 import { useRouter } from "next/navigation";
-import { calculateMentorshipSplit, type MentorshipPricingMode } from "@interlink/types";
+import {
+  BASIC_COMMISSION_BPS,
+  calculateCommissionSplit,
+  type MentorshipPricingMode,
+} from "@interlink/types";
+import { formatCurrencyFromCents } from "@interlink/utils";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { ErrorAlert } from "@/components/ui/Feedback";
@@ -26,6 +31,7 @@ export function ProfileEditorClient({
   userFirstName = "",
   userLastName = "",
   initialProfileImage = null,
+  commissionBps = BASIC_COMMISSION_BPS,
   onProfileImageChange,
 }: {
   role: "mentor" | "mentee";
@@ -33,6 +39,7 @@ export function ProfileEditorClient({
   userFirstName?: string;
   userLastName?: string;
   initialProfileImage?: string | null;
+  commissionBps?: number;
   onProfileImageChange?: (url: string | null) => void;
   initialMentor?: {
     biography: string;
@@ -56,6 +63,10 @@ export function ProfileEditorClient({
     maximumMentees: number;
     pricingMode?: MentorshipPricingMode;
     offersFreeMentorship?: boolean;
+    pricingCurrency?: string;
+    hourlyRateCents?: number | null;
+    sessionRateCents?: number | null;
+    monthlyRateCents?: number | null;
     hourlyRateNgn?: number | null;
     sessionRateNgn?: number | null;
     monthlyRateNgn?: number | null;
@@ -144,6 +155,18 @@ export function ProfileEditorClient({
   const [pricingMode, setPricingMode] = useState<MentorshipPricingMode>(
     initialMentor?.pricingMode ?? "free",
   );
+  const [pricingCurrency, setPricingCurrency] = useState<"USD" | "NGN">(
+    initialMentor?.pricingCurrency === "NGN" ? "NGN" : "USD",
+  );
+  const [hourlyRateUsd, setHourlyRateUsd] = useState(
+    initialMentor?.hourlyRateCents ? String(initialMentor.hourlyRateCents / 100) : "",
+  );
+  const [sessionRateUsd, setSessionRateUsd] = useState(
+    initialMentor?.sessionRateCents ? String(initialMentor.sessionRateCents / 100) : "",
+  );
+  const [monthlyRateUsd, setMonthlyRateUsd] = useState(
+    initialMentor?.monthlyRateCents ? String(initialMentor.monthlyRateCents / 100) : "",
+  );
   const [hourlyRateNgn, setHourlyRateNgn] = useState(
     initialMentor?.hourlyRateNgn ? String(initialMentor.hourlyRateNgn) : "",
   );
@@ -230,16 +253,29 @@ export function ProfileEditorClient({
             maximumMentees: Number.parseInt(maximumMentees, 10) || 3,
             pricingMode,
             offersFreeMentorship: pricingMode !== "paid",
+            pricingCurrency,
+            hourlyRateCents:
+              pricingMode === "free" || pricingCurrency !== "USD" || !hourlyRateUsd.trim()
+                ? null
+                : Math.round(Number.parseFloat(hourlyRateUsd) * 100) || null,
+            sessionRateCents:
+              pricingMode === "free" || pricingCurrency !== "USD" || !sessionRateUsd.trim()
+                ? null
+                : Math.round(Number.parseFloat(sessionRateUsd) * 100) || null,
+            monthlyRateCents:
+              pricingMode === "free" || pricingCurrency !== "USD" || !monthlyRateUsd.trim()
+                ? null
+                : Math.round(Number.parseFloat(monthlyRateUsd) * 100) || null,
             hourlyRateNgn:
-              pricingMode === "free" || !hourlyRateNgn.trim()
+              pricingMode === "free" || pricingCurrency !== "NGN" || !hourlyRateNgn.trim()
                 ? null
                 : Number.parseInt(hourlyRateNgn, 10) || null,
             sessionRateNgn:
-              pricingMode === "free" || !sessionRateNgn.trim()
+              pricingMode === "free" || pricingCurrency !== "NGN" || !sessionRateNgn.trim()
                 ? null
                 : Number.parseInt(sessionRateNgn, 10) || null,
             monthlyRateNgn:
-              pricingMode === "free" || !monthlyRateNgn.trim()
+              pricingMode === "free" || pricingCurrency !== "NGN" || !monthlyRateNgn.trim()
                 ? null
                 : Number.parseInt(monthlyRateNgn, 10) || null,
             visibility,
@@ -746,12 +782,14 @@ export function ProfileEditorClient({
                   Mentorship Pricing &amp; Packages
                 </h2>
                 <p className="mt-0.5 text-xs text-interlink-muted">
-                  Offer free mentorship, paid packages, or both. Completed paid bookings split 85% to
-                  you and 15% Interlink platform fee.
+                  Offer free mentorship, paid packages, or both. Paid bookings apply your tier fee (
+                  {Math.round(commissionBps / 100)}% commission &middot;{" "}
+                  {100 - Math.round(commissionBps / 100)}% to you). Mentors earn even on Basic.
                 </p>
               </div>
               <span className="rounded-full bg-interlink-forest/10 px-3 py-1 text-[11px] font-semibold text-interlink-forest">
-                85% Mentor &middot; 15% Platform
+                {100 - Math.round(commissionBps / 100)}% Mentor &middot;{" "}
+                {Math.round(commissionBps / 100)}% Platform
               </span>
             </div>
 
@@ -761,7 +799,7 @@ export function ProfileEditorClient({
                   {
                     value: "free",
                     label: "Free Mentorship Only",
-                    desc: "Open access at ₦0",
+                    desc: "Open access at $0 (0% fee)",
                   },
                   {
                     value: "hybrid",
@@ -796,53 +834,121 @@ export function ProfileEditorClient({
 
             {pricingMode !== "free" && (
               <div className="mt-5 space-y-4">
-                <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                  <Input
-                    label="Hourly Rate (₦ NGN)"
-                    type="number"
-                    min={1000}
-                    step={500}
-                    placeholder="e.g., 10000"
-                    value={hourlyRateNgn}
-                    onChange={(e) => setHourlyRateNgn(e.target.value)}
-                  />
-                  <Input
-                    label="Per-Session Rate (₦ NGN)"
-                    type="number"
-                    min={1000}
-                    step={500}
-                    placeholder="e.g., 15000"
-                    value={sessionRateNgn}
-                    onChange={(e) => setSessionRateNgn(e.target.value)}
-                  />
-                  <Input
-                    label="Monthly Package (₦ NGN)"
-                    type="number"
-                    min={1000}
-                    step={1000}
-                    placeholder="e.g., 45000"
-                    value={monthlyRateNgn}
-                    onChange={(e) => setMonthlyRateNgn(e.target.value)}
-                  />
+                <div className="flex flex-wrap items-center gap-3">
+                  <span className="text-xs font-semibold text-interlink-ink">
+                    Pricing Currency:
+                  </span>
+                  {(["USD", "NGN"] as const).map((cur) => (
+                    <button
+                      key={cur}
+                      type="button"
+                      onClick={() => setPricingCurrency(cur)}
+                      className={`rounded-full px-3.5 py-1 text-xs font-semibold transition-colors ${
+                        pricingCurrency === cur
+                          ? "bg-interlink-forest text-white"
+                          : "border border-interlink-border bg-interlink-app-bg text-interlink-muted"
+                      }`}
+                    >
+                      {cur === "USD" ? "USD ($ Default)" : "NGN (₦ Local)"}
+                    </button>
+                  ))}
                 </div>
 
+                {pricingCurrency === "USD" ? (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                    <Input
+                      label="Hourly Rate ($ USD)"
+                      type="number"
+                      min={1}
+                      step="0.50"
+                      placeholder="e.g., 25.00"
+                      value={hourlyRateUsd}
+                      onChange={(e) => setHourlyRateUsd(e.target.value)}
+                    />
+                    <Input
+                      label="Per-Session Rate ($ USD)"
+                      type="number"
+                      min={1}
+                      step="0.50"
+                      placeholder="e.g., 45.00"
+                      value={sessionRateUsd}
+                      onChange={(e) => setSessionRateUsd(e.target.value)}
+                    />
+                    <Input
+                      label="Monthly Package ($ USD)"
+                      type="number"
+                      min={1}
+                      step="1"
+                      placeholder="e.g., 149.00"
+                      value={monthlyRateUsd}
+                      onChange={(e) => setMonthlyRateUsd(e.target.value)}
+                    />
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+                    <Input
+                      label="Hourly Rate (₦ NGN)"
+                      type="number"
+                      min={1000}
+                      step={500}
+                      placeholder="e.g., 10000"
+                      value={hourlyRateNgn}
+                      onChange={(e) => setHourlyRateNgn(e.target.value)}
+                    />
+                    <Input
+                      label="Per-Session Rate (₦ NGN)"
+                      type="number"
+                      min={1000}
+                      step={500}
+                      placeholder="e.g., 15000"
+                      value={sessionRateNgn}
+                      onChange={(e) => setSessionRateNgn(e.target.value)}
+                    />
+                    <Input
+                      label="Monthly Package (₦ NGN)"
+                      type="number"
+                      min={1000}
+                      step={1000}
+                      placeholder="e.g., 45000"
+                      value={monthlyRateNgn}
+                      onChange={(e) => setMonthlyRateNgn(e.target.value)}
+                    />
+                  </div>
+                )}
+
                 {(() => {
-                  const previewGross =
-                    Number.parseInt(sessionRateNgn || hourlyRateNgn || monthlyRateNgn || "0", 10) ||
-                    0;
-                  if (previewGross < 1000) return null;
-                  const split = calculateMentorshipSplit(previewGross);
+                  const previewCents =
+                    pricingCurrency === "USD"
+                      ? Math.round(
+                          (Number.parseFloat(
+                            sessionRateUsd || hourlyRateUsd || monthlyRateUsd || "0",
+                          ) || 0) * 100,
+                        )
+                      : (Number.parseInt(
+                          sessionRateNgn || hourlyRateNgn || monthlyRateNgn || "0",
+                          10,
+                        ) || 0) * 100;
+                  if (previewCents < 100) return null;
+                  const split = calculateCommissionSplit(previewCents, commissionBps);
+                  const feePct = Math.round(split.commissionBps / 100);
+                  const mentorPct = 100 - feePct;
                   return (
                     <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-interlink-border bg-interlink-app-bg/70 px-4 py-3 text-xs">
                       <span className="text-interlink-muted">
-                        Example payout on ₦{split.grossAmountNgn.toLocaleString("en-NG")} booking:
+                        Example payout on{" "}
+                        {formatCurrencyFromCents(split.grossCents, pricingCurrency)}{" "}
+                        booking:
                       </span>
                       <div className="flex flex-wrap items-center gap-4 font-semibold">
                         <span className="text-interlink-forest">
-                          You receive: ₦{split.mentorPayoutNgn.toLocaleString("en-NG")} (85%)
+                          You receive:{" "}
+                          {formatCurrencyFromCents(split.mentorPayoutCents, pricingCurrency)} (
+                          {mentorPct}%)
                         </span>
                         <span className="text-interlink-muted">
-                          Interlink fee: ₦{split.platformFeeNgn.toLocaleString("en-NG")} (15%)
+                          Interlink fee:{" "}
+                          {formatCurrencyFromCents(split.platformFeeCents, pricingCurrency)} (
+                          {feePct}%)
                         </span>
                       </div>
                     </div>

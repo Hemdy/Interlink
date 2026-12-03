@@ -1,10 +1,16 @@
 "use client";
 
 import React, { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bookmark, Flag, ShieldAlert } from "lucide-react";
+import { Bookmark, Flag, ShieldAlert, Sparkles } from "lucide-react";
 import type { BillingCadence, MentorshipPricingMode, SessionUser } from "@interlink/types";
-import { calculateMentorshipSplit, REPORT_REASONS } from "@interlink/types";
+import {
+  BASIC_COMMISSION_BPS,
+  calculateCommissionSplit,
+  REPORT_REASONS,
+} from "@interlink/types";
+import { formatCurrencyFromCents } from "@interlink/utils";
 import { Button } from "@/components/ui/Button";
 import { ErrorAlert } from "@/components/ui/Feedback";
 import { Input, Select, Textarea } from "@/components/ui/Input";
@@ -19,6 +25,8 @@ export function MentorProfileActions({
   canRequest,
   user,
   pricing,
+  commissionBps = BASIC_COMMISSION_BPS,
+  hasPriorityRequests = false,
   slotOptions = [],
 }: {
   mentorId: string;
@@ -29,37 +37,69 @@ export function MentorProfileActions({
   pricing?: {
     pricingMode: MentorshipPricingMode;
     offersFreeMentorship: boolean;
+    pricingCurrency?: string;
+    hourlyRateCents?: number | null;
+    sessionRateCents?: number | null;
+    monthlyRateCents?: number | null;
     hourlyRateNgn: number | null;
     sessionRateNgn: number | null;
     monthlyRateNgn: number | null;
   };
+  commissionBps?: number;
+  hasPriorityRequests?: boolean;
   slotOptions?: string[];
 }) {
+  const pricingCurrency = pricing?.pricingCurrency || "USD";
   const availablePackages = (() => {
-    const opts: Array<{ cadence: BillingCadence; label: string; amountNgn: number }> = [];
+    const opts: Array<{
+      cadence: BillingCadence;
+      label: string;
+      amountCents: number;
+      currency: string;
+    }> = [];
     if (!pricing || pricing.pricingMode === "free" || pricing.offersFreeMentorship) {
-      opts.push({ cadence: "free", label: "Free Mentorship — ₦0", amountNgn: 0 });
+      opts.push({
+        cadence: "free",
+        label: "Free Mentorship — $0 (0% fee)",
+        amountCents: 0,
+        currency: "USD",
+      });
     }
     if (pricing && pricing.pricingMode !== "free") {
-      if (pricing.hourlyRateNgn) {
+      const hourlyCents =
+        pricing.hourlyRateCents ??
+        (pricing.hourlyRateNgn ? pricing.hourlyRateNgn * 100 : null);
+      const hourlyCur = pricing.hourlyRateCents ? pricingCurrency : "NGN";
+      if (hourlyCents && hourlyCents > 0) {
         opts.push({
           cadence: "hourly",
-          label: `Hourly Session — ₦${pricing.hourlyRateNgn.toLocaleString("en-NG")}/hr`,
-          amountNgn: pricing.hourlyRateNgn,
+          label: `Hourly Session — ${formatCurrencyFromCents(hourlyCents, hourlyCur)}/hr`,
+          amountCents: hourlyCents,
+          currency: hourlyCur,
         });
       }
-      if (pricing.sessionRateNgn) {
+      const sessionCents =
+        pricing.sessionRateCents ??
+        (pricing.sessionRateNgn ? pricing.sessionRateNgn * 100 : null);
+      const sessionCur = pricing.sessionRateCents ? pricingCurrency : "NGN";
+      if (sessionCents && sessionCents > 0) {
         opts.push({
           cadence: "per_session",
-          label: `Per Session — ₦${pricing.sessionRateNgn.toLocaleString("en-NG")}`,
-          amountNgn: pricing.sessionRateNgn,
+          label: `Per Session — ${formatCurrencyFromCents(sessionCents, sessionCur)}`,
+          amountCents: sessionCents,
+          currency: sessionCur,
         });
       }
-      if (pricing.monthlyRateNgn) {
+      const monthlyCents =
+        pricing.monthlyRateCents ??
+        (pricing.monthlyRateNgn ? pricing.monthlyRateNgn * 100 : null);
+      const monthlyCur = pricing.monthlyRateCents ? pricingCurrency : "NGN";
+      if (monthlyCents && monthlyCents > 0) {
         opts.push({
           cadence: "monthly",
-          label: `Monthly Package — ₦${pricing.monthlyRateNgn.toLocaleString("en-NG")}/mo`,
-          amountNgn: pricing.monthlyRateNgn,
+          label: `Monthly Package — ${formatCurrencyFromCents(monthlyCents, monthlyCur)}/mo`,
+          amountCents: monthlyCents,
+          currency: monthlyCur,
         });
       }
     }
@@ -85,6 +125,7 @@ export function MentorProfileActions({
   const [billingCadence, setBillingCadence] = useState<BillingCadence>(
     availablePackages[0]?.cadence ?? "free",
   );
+  const [isPriorityRequest, setIsPriorityRequest] = useState(hasPriorityRequests);
   const [selectedSlotSummary, setSelectedSlotSummary] = useState(slotOptions[0] ?? "");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -134,11 +175,19 @@ export function MentorProfileActions({
           relevantBackground,
           sessionPreference,
           billingCadence,
+          isPriorityRequest: hasPriorityRequests ? isPriorityRequest : false,
           selectedSlotSummary: selectedSlotSummary || null,
         }),
       });
       const json = (await res.json()) as {
-        data?: { transaction?: { providerReference: string; grossAmountNgn: number } | null };
+        data?: {
+          transaction?: {
+            providerReference: string;
+            grossAmountNgn: number;
+            grossAmountCents?: number;
+            currency?: string;
+          } | null;
+        };
         error?: { message: string };
       };
       if (!res.ok) {
@@ -146,11 +195,14 @@ export function MentorProfileActions({
         return;
       }
       const tx = json.data?.transaction;
+      const txAmountLabel = tx
+        ? formatCurrencyFromCents(tx.grossAmountCents ?? tx.grossAmountNgn * 100, tx.currency ?? "USD")
+        : "";
       pushToast({
         kind: "success",
         title: tx ? "Paid booking & request submitted" : "Mentorship request submitted",
         description: tx
-          ? `Checkout ref ${tx.providerReference} created for ₦${tx.grossAmountNgn.toLocaleString("en-NG")}. Confirm payment in Requests.`
+          ? `Checkout ref ${tx.providerReference} created for ${txAmountLabel}. Complete verified checkout in Requests.`
           : `${mentorName} has been notified of your request.`,
       });
       setRequestOpen(false);
@@ -281,19 +333,48 @@ export function MentorProfileActions({
                 </Select>
                 {(() => {
                   const activePkg = availablePackages.find((p) => p.cadence === billingCadence);
-                  if (!activePkg || activePkg.amountNgn <= 0) return null;
-                  const split = calculateMentorshipSplit(activePkg.amountNgn);
+                  if (!activePkg || activePkg.amountCents <= 0) return null;
+                  const split = calculateCommissionSplit(activePkg.amountCents, commissionBps);
+                  const feePct = Math.round(split.commissionBps / 100);
+                  const mentorPct = 100 - feePct;
                   return (
                     <p className="text-[11px] text-interlink-muted">
-                      Breakdown: <strong className="text-interlink-ink">₦{split.mentorPayoutNgn.toLocaleString("en-NG")} (85%)</strong>{" "}
+                      Breakdown:{" "}
+                      <strong className="text-interlink-ink">
+                        {formatCurrencyFromCents(split.mentorPayoutCents, activePkg.currency)} ({mentorPct}%)
+                      </strong>{" "}
                       goes to {mentorName} &middot;{" "}
-                      <strong className="text-interlink-ink">₦{split.platformFeeNgn.toLocaleString("en-NG")} (15%)</strong>{" "}
-                      Interlink platform fee. Checkout intent recorded for Paystack settlement.
+                      <strong className="text-interlink-ink">
+                        {formatCurrencyFromCents(split.platformFeeCents, activePkg.currency)} ({feePct}%)
+                      </strong>{" "}
+                      Interlink platform fee. Verified checkout via Stripe or Paystack in Requests.
                     </p>
                   );
                 })()}
               </div>
             )}
+
+            <div className="rounded-2xl border border-interlink-border bg-interlink-app-bg/50 p-3">
+              {hasPriorityRequests ? (
+                <label className="flex cursor-pointer items-center gap-2.5 text-xs font-medium text-interlink-ink">
+                  <input
+                    type="checkbox"
+                    checked={isPriorityRequest}
+                    onChange={(e) => setIsPriorityRequest(e.target.checked)}
+                    className="h-4 w-4 rounded border-interlink-border text-interlink-forest focus:ring-interlink-forest"
+                  />
+                  <Sparkles className="h-3.5 w-3.5 text-interlink-gold" />
+                  Mark as Priority Request (highlighted at the top of mentor inbox)
+                </label>
+              ) : (
+                <div className="flex items-center justify-between gap-2 text-xs text-interlink-muted">
+                  <span>Want priority mentor review placement?</span>
+                  <Link href="/membership" className="font-semibold text-interlink-forest hover:underline">
+                    Upgrade to Plus →
+                  </Link>
+                </div>
+              )}
+            </div>
 
             {slotOptions.length > 0 && (
               <Select

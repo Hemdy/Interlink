@@ -1,12 +1,14 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
+import { formatCurrencyFromCents } from "@interlink/utils";
 import {
   Calendar,
   Check,
   Clock,
+  CreditCard,
   HelpCircle,
   Inbox,
   MessageSquare,
@@ -34,7 +36,10 @@ interface RequestItem {
   preferredDuration: string;
   sessionPreference: string;
   billingCadence?: string;
+  currency?: string;
   agreedAmountNgn?: number;
+  agreedAmountCents?: number;
+  isPriorityRequest?: boolean;
   selectedSlotSummary?: string | null;
   status: string;
   mentorNotes: string | null;
@@ -55,16 +60,24 @@ interface RequestItem {
 
 interface TransactionItem {
   id: string;
-  requestId: string;
+  requestId: string | null;
+  groupId?: string | null;
+  transactionKind?: string;
   mentorId: string;
   menteeId: string;
   billingCadence: string;
+  currency?: string;
+  commissionBps?: number;
   grossAmountNgn: number;
   platformFeeNgn: number;
   mentorPayoutNgn: number;
+  grossAmountCents?: number;
+  platformFeeCents?: number;
+  mentorPayoutCents?: number;
   provider: string;
   providerReference: string | null;
   status: string;
+  failureReason?: string | null;
   createdAt: string;
   settledAt: string | null;
   mentor: {
@@ -81,6 +94,13 @@ interface TransactionItem {
   } | null;
 }
 
+function formatMoney(amountCents: number | undefined, fallbackNgn: number, currency?: string): string {
+  const cur = (currency || "NGN").toUpperCase();
+  const cents =
+    typeof amountCents === "number" && amountCents > 0 ? amountCents : fallbackNgn * 100;
+  return formatCurrencyFromCents(cents, cur);
+}
+
 function daysAgo(dateIso: string): string {
   const diffDays = Math.floor((Date.now() - new Date(dateIso).getTime()) / (1000 * 60 * 60 * 24));
   if (diffDays <= 0) return "Today";
@@ -92,13 +112,82 @@ export function RequestsClient({
   initialRequests,
   initialTransactions = [],
   currentUserId,
+  providers = { stripe: false, paystack: false },
 }: {
   initialRequests: RequestItem[];
   initialTransactions?: TransactionItem[];
   currentUserId: string;
+  providers?: { stripe: boolean; paystack: boolean };
 }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { pushToast } = useToast();
+
+  useEffect(() => {
+    const checkoutState = searchParams.get("checkout");
+    const providerParam = searchParams.get("provider");
+    const sessionId = searchParams.get("session_id");
+    const reference = searchParams.get("reference") || searchParams.get("trxref");
+
+    if (checkoutState === "cancelled") {
+      pushToast({
+        kind: "error",
+        title: "Booking checkout cancelled",
+        description: "No charge was completed.",
+      });
+      router.replace("/requests");
+      return;
+    }
+
+    if (
+      checkoutState === "success" &&
+      (providerParam === "stripe" || providerParam === "paystack") &&
+      (sessionId || reference)
+    ) {
+      let active = true;
+      fetch("/api/v1/billing/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          provider: providerParam,
+          ...(sessionId ? { sessionId } : {}),
+          ...(reference ? { reference } : {}),
+        }),
+      })
+        .then(async (res) => {
+          const payload = (await res.json().catch(() => ({}))) as {
+            error?: string | { message?: string };
+          };
+          if (!res.ok) {
+            const msg =
+              typeof payload.error === "string"
+                ? payload.error
+                : payload.error?.message || "Unable to verify booking payment.";
+            throw new Error(msg);
+          }
+          if (!active) return;
+          pushToast({
+            kind: "success",
+            title: "Booking payment verified",
+            description: "Your mentorship transaction and invoice are now settled.",
+          });
+          router.replace("/requests");
+          router.refresh();
+        })
+        .catch((err) => {
+          if (!active) return;
+          pushToast({
+            kind: "error",
+            title: "Verification failed",
+            description: err instanceof Error ? err.message : "Unable to verify payment.",
+          });
+        });
+
+      return () => {
+        active = false;
+      };
+    }
+  }, [searchParams, pushToast, router]);
   const DEFAULT_WELCOME_MESSAGE =
     "Hello! I'm excited to be your mentor. Looking forward to supporting you on your journey!";
 
@@ -240,43 +329,80 @@ export function RequestsClient({
     return "forest";
   };
 
-  async function handleTransactionAction(
-    txId: string,
-    action: "mark_completed" | "cancel",
+  async function handleStartBookingCheckout(
+    tx: TransactionItem,
+    provider: "stripe" | "paystack",
   ) {
+    setBusyId(tx.id);
+    try {
+      const kind =
+        tx.transactionKind === "monthly_package" || tx.billingCadence === "monthly"
+          ? "monthly_package"
+          : tx.transactionKind === "paid_cohort"
+            ? "paid_cohort"
+            : tx.transactionKind === "group_mentorship"
+              ? "group_mentorship"
+              : "one_on_one_session";
+      const res = await fetch("/api/v1/billing/checkout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind,
+          transactionId: tx.id,
+          provider,
+        }),
+      });
+      const json = (await res.json().catch(() => ({}))) as {
+        data?: { checkoutUrl?: string };
+        error?: string | { message?: string };
+        checkoutUrl?: string;
+      };
+      const checkoutUrl = json.data?.checkoutUrl ?? json.checkoutUrl;
+      const errMessage =
+        typeof json.error === "string" ? json.error : json.error?.message;
+      if (!res.ok || !checkoutUrl) {
+        pushToast({
+          kind: "error",
+          title: "Checkout unavailable",
+          description:
+            errMessage ||
+            "Payment gateway credentials are not configured on the server.",
+        });
+        return;
+      }
+      window.location.href = checkoutUrl;
+    } catch {
+      pushToast({ kind: "error", title: "Could not start payment checkout" });
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleCancelTransaction(txId: string) {
     setBusyId(txId);
     try {
       const res = await fetch(`/api/v1/mentorships/transactions?id=${txId}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action: "cancel" }),
       });
       const json = (await res.json()) as {
-        data?: { transaction?: TransactionItem };
         error?: { message: string };
       };
       if (!res.ok) {
-        pushToast({ kind: "error", title: json.error?.message ?? "Unable to update booking" });
+        pushToast({ kind: "error", title: json.error?.message ?? "Unable to cancel booking" });
         return;
       }
       setTransactions((prev) =>
         prev.map((t) =>
           t.id === txId
-            ? {
-                ...t,
-                status: action === "cancel" ? "cancelled" : "completed",
-                settledAt: action === "cancel" ? null : new Date().toISOString(),
-              }
+            ? { ...t, status: "cancelled", settledAt: null }
             : t,
         ),
       );
       pushToast({
         kind: "success",
-        title: action === "cancel" ? "Checkout intent cancelled" : "Paid mentorship confirmed",
-        description:
-          action === "mark_completed"
-            ? "85% mentor payout & 15% Interlink commission recorded in ledger."
-            : undefined,
+        title: "Checkout intent cancelled",
       });
     } finally {
       setBusyId(null);
@@ -284,12 +410,17 @@ export function RequestsClient({
   }
 
   const mentorLedgerRows = transactions.filter((t) => t.mentorId === currentUserId);
-  const settledMentorPayout = mentorLedgerRows
-    .filter((t) => t.status === "completed")
-    .reduce((sum, t) => sum + t.mentorPayoutNgn, 0);
-  const settledPlatformFee = mentorLedgerRows
-    .filter((t) => t.status === "completed")
-    .reduce((sum, t) => sum + t.platformFeeNgn, 0);
+  const settledLedgerRows = mentorLedgerRows.filter((t) => t.status === "completed");
+  const ledgerCurrency =
+    settledLedgerRows[0]?.currency ?? mentorLedgerRows[0]?.currency ?? "USD";
+  const settledMentorPayoutCents = settledLedgerRows.reduce(
+    (sum, t) => sum + (t.mentorPayoutCents || t.mentorPayoutNgn * 100),
+    0,
+  );
+  const settledPlatformFeeCents = settledLedgerRows.reduce(
+    (sum, t) => sum + (t.platformFeeCents || t.platformFeeNgn * 100),
+    0,
+  );
 
   return (
     <div className="space-y-6">
@@ -433,10 +564,20 @@ export function RequestsClient({
                             <Badge tone={statusTone(req.status)}>
                               {req.status.replace(/_/g, " ")}
                             </Badge>
-                            {typeof req.agreedAmountNgn === "number" && req.agreedAmountNgn > 0 && (
+                            {req.isPriorityRequest && (
                               <Badge tone="gold">
-                                ₦{req.agreedAmountNgn.toLocaleString("en-NG")} &middot;{" "}
-                                {(req.billingCadence ?? "paid").replace("_", " ")}
+                                <Sparkles className="mr-1 h-3 w-3" /> Priority
+                              </Badge>
+                            )}
+                            {((typeof req.agreedAmountCents === "number" && req.agreedAmountCents > 0) ||
+                              (typeof req.agreedAmountNgn === "number" && req.agreedAmountNgn > 0)) && (
+                              <Badge tone="gold">
+                                {formatMoney(
+                                  req.agreedAmountCents,
+                                  req.agreedAmountNgn ?? 0,
+                                  req.currency,
+                                )}{" "}
+                                &middot; {(req.billingCadence ?? "paid").replace("_", " ")}
                               </Badge>
                             )}
                           </div>
@@ -588,9 +729,15 @@ export function RequestsClient({
                           <Badge tone={statusTone(req.status)}>
                             {req.status.replace(/_/g, " ")}
                           </Badge>
-                          {typeof req.agreedAmountNgn === "number" && req.agreedAmountNgn > 0 && (
+                          {req.isPriorityRequest && <Badge tone="gold">Priority</Badge>}
+                          {((typeof req.agreedAmountCents === "number" && req.agreedAmountCents > 0) ||
+                            (typeof req.agreedAmountNgn === "number" && req.agreedAmountNgn > 0)) && (
                             <Badge tone="gold">
-                              ₦{req.agreedAmountNgn.toLocaleString("en-NG")}
+                              {formatMoney(
+                                req.agreedAmountCents,
+                                req.agreedAmountNgn ?? 0,
+                                req.currency,
+                              )}
                             </Badge>
                           )}
                         </div>
@@ -624,7 +771,7 @@ export function RequestsClient({
         </section>
       )}
 
-      {/* Paid Mentorship Bookings & 85% / 15% Commission Ledger */}
+      {/* Paid Mentorship Bookings & Dynamic Commission Ledger */}
       {activeTab === "ledger" && transactions.length > 0 && (
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -633,16 +780,18 @@ export function RequestsClient({
                 Paid Mentorship Bookings &amp; Ledger ({transactions.length})
               </h2>
               <p className="text-xs text-interlink-muted">
-                Paystack-ready settlement split: 85% mentor payout &middot; 15% Interlink commission.
+                Verified Stripe &amp; Paystack settlement: 85% payout on Basic (15% fee) or 88%
+                payout on Pro (12% fee).
               </p>
             </div>
             {mentorLedgerRows.length > 0 && (
               <div className="flex flex-wrap gap-2 text-xs">
                 <Badge tone="forest">
-                  Mentor Payout (85%): ₦{settledMentorPayout.toLocaleString("en-NG")}
+                  Settled Mentor Payout:{" "}
+                  {formatCurrencyFromCents(settledMentorPayoutCents, ledgerCurrency)}
                 </Badge>
                 <Badge tone="neutral">
-                  Platform Fee (15%): ₦{settledPlatformFee.toLocaleString("en-NG")}
+                  Platform Fee: {formatCurrencyFromCents(settledPlatformFeeCents, ledgerCurrency)}
                 </Badge>
               </div>
             )}
@@ -658,51 +807,85 @@ export function RequestsClient({
                 : tx.mentee
                   ? `${tx.mentee.firstName} ${tx.mentee.lastName}`
                   : "Mentee";
+              const feePct = tx.commissionBps ? Math.round(tx.commissionBps / 100) : 15;
+              const mentorPct = 100 - feePct;
               return (
                 <Card key={tx.id}>
                   <div className="flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-interlink-ink">
-                          {isMentee ? `Booking with ${partnerName}` : `Earnings from ${partnerName}`}
+                          {isMentee
+                            ? `Booking with ${partnerName}`
+                            : `Earnings from ${partnerName}`}
                         </span>
                         <Badge
                           tone={
                             tx.status === "completed"
                               ? "success"
-                              : tx.status === "cancelled"
+                              : tx.status === "cancelled" || tx.status === "failed"
                                 ? "danger"
                                 : "gold"
                           }
                         >
                           {tx.status.replace(/_/g, " ")}
                         </Badge>
+                        {tx.transactionKind && (
+                          <Badge tone="neutral">
+                            {tx.transactionKind.replace(/_/g, " ")}
+                          </Badge>
+                        )}
                       </div>
                       <p className="mt-1 text-xs text-interlink-muted">
-                        Gross: ₦{tx.grossAmountNgn.toLocaleString("en-NG")} &middot; Mentor (85%): ₦
-                        {tx.mentorPayoutNgn.toLocaleString("en-NG")} &middot; Interlink (15%): ₦
-                        {tx.platformFeeNgn.toLocaleString("en-NG")}
+                        Gross: {formatMoney(tx.grossAmountCents, tx.grossAmountNgn, tx.currency)}{" "}
+                        &middot; Mentor ({mentorPct}%):{" "}
+                        {formatMoney(tx.mentorPayoutCents, tx.mentorPayoutNgn, tx.currency)}{" "}
+                        &middot; Interlink ({feePct}%):{" "}
+                        {formatMoney(tx.platformFeeCents, tx.platformFeeNgn, tx.currency)}
                         {tx.providerReference ? ` · Ref: ${tx.providerReference}` : ""}
                       </p>
+                      {tx.failureReason && (
+                        <p className="mt-1 text-xs text-rose-500">
+                          Payment issue: {tx.failureReason}
+                        </p>
+                      )}
                     </div>
 
-                    {tx.status === "pending_checkout" && (
-                      <div className="flex flex-wrap gap-2">
-                        <Button
-                          size="sm"
-                          loading={busyId === tx.id}
-                          onClick={() => handleTransactionAction(tx.id, "mark_completed")}
-                        >
-                          Confirm Payment Settlement
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          loading={busyId === tx.id}
-                          onClick={() => handleTransactionAction(tx.id, "cancel")}
-                        >
-                          Cancel
-                        </Button>
+                    {(tx.status === "pending_checkout" || tx.status === "failed") && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isMentee ? (
+                          <>
+                            <Button
+                              size="sm"
+                              loading={busyId === tx.id}
+                              onClick={() => handleStartBookingCheckout(tx, "stripe")}
+                            >
+                              <CreditCard className="mr-1.5 h-3.5 w-3.5" />
+                              Pay via Stripe
+                              {!providers.stripe ? " (Check)" : ""}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              loading={busyId === tx.id}
+                              onClick={() => handleStartBookingCheckout(tx, "paystack")}
+                            >
+                              Pay via Paystack
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              loading={busyId === tx.id}
+                              onClick={() => handleCancelTransaction(tx.id)}
+                            >
+                              Cancel
+                            </Button>
+                          </>
+                        ) : (
+                          <span className="text-xs font-medium text-interlink-muted">
+                            Awaiting verified mentee checkout
+                          </span>
+                        )}
                       </div>
                     )}
                   </div>

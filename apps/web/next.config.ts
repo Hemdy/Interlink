@@ -32,6 +32,7 @@ loadRootEnvFile(".env");
 const nextConfig: NextConfig = {
   serverExternalPackages: ["web-push"],
   transpilePackages: [
+    "@interlink/billing",
     "@interlink/database",
     "@interlink/types",
     "@interlink/validation",

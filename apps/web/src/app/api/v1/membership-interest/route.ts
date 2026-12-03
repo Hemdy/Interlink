@@ -20,7 +20,7 @@ export async function GET() {
     .from(membershipTierInterests)
     .groupBy(membershipTierInterests.tier);
 
-  const counts = { free: 0, plus: 0, pro: 0 };
+  const counts: Record<string, number> = { free: 0, plus: 0, pro: 0, organisation: 0 };
   for (const row of grouped) {
     counts[row.tier] = Number(row.total);
   }

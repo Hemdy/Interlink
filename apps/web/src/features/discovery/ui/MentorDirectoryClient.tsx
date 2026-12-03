@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
+import { formatCurrencyFromCents } from "@interlink/utils";
 import {
   Award,
   BadgeCheck,
@@ -772,6 +773,18 @@ export function MentorDirectoryClient({
                     <span className="rounded-full bg-black/35 px-2.5 py-1 text-[11px] font-semibold text-white/95 backdrop-blur-md">
                       {(() => {
                         if (mentor.pricingMode === "free") return "Free";
+                        const minCents = [
+                          mentor.hourlyRateCents,
+                          mentor.sessionRateCents,
+                          mentor.monthlyRateCents,
+                        ].filter((r): r is number => typeof r === "number" && r > 0);
+                        if (minCents.length > 0) {
+                          const cur = mentor.pricingCurrency || "USD";
+                          const formatted = formatCurrencyFromCents(Math.min(...minCents), cur);
+                          return mentor.pricingMode === "hybrid"
+                            ? `Free · ${formatted}+`
+                            : `${formatted}+`;
+                        }
                         const minRate = [
                           mentor.hourlyRateNgn,
                           mentor.sessionRateNgn,
@@ -784,6 +797,12 @@ export function MentorDirectoryClient({
                         return lowest ? `₦${lowest.toLocaleString("en-NG")}+` : "Paid";
                       })()}
                     </span>
+
+                    {mentor.isFeaturedMentor && (
+                      <span className="rounded-full bg-amber-500/90 px-2.5 py-1 text-[11px] font-bold text-black backdrop-blur-md">
+                        Featured
+                      </span>
+                    )}
 
                     {typeof mentor.matchScore === "number" && mentor.matchScore > 0 && (
                       <span className="rounded-full bg-emerald-500/90 px-2.5 py-1 text-[11px] font-bold text-white backdrop-blur-md">
