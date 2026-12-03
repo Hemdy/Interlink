@@ -45,6 +45,7 @@ import {
 import { WorkspaceHeaderProvider } from "@/components/layout/WorkspaceHeaderContext";
 import { useTopNavScrollVisibility } from "@/components/layout/useTopNavScrollVisibility";
 import { DirectCallProvider } from "@/features/calling/DirectCallProvider";
+import { RealtimeProvider } from "@/features/realtime/RealtimeProvider";
 
 interface NavItem {
   label: string;
@@ -62,6 +63,7 @@ function getNavItemsForUser(user: SessionUser): NavItem[] {
       { label: "Admin Console", href: "/admin", icon: ShieldCheck },
       { label: "Discover Mentors", href: "/mentors", icon: Compass },
       { label: "Workspaces", href: "/mentorships", icon: FolderKanban },
+      { label: "Groups", href: "/groups", icon: Users },
       { label: "Messages", href: "/messages", icon: MessageSquare },
       { label: "Resources", href: "/learn", icon: BookOpen },
       { label: "Notifications", href: "/notifications", icon: Bell },
@@ -74,6 +76,7 @@ function getNavItemsForUser(user: SessionUser): NavItem[] {
       { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
       { label: "Incoming Requests", href: "/requests", icon: Inbox },
       { label: "My Mentees", href: "/mentorships", icon: Users },
+      { label: "Groups", href: "/groups", icon: FolderKanban },
       { label: "Messages", href: "/messages", icon: MessageSquare },
       { label: "Sessions", href: "/sessions", icon: Calendar },
       { label: "Availability", href: "/profile#availability", icon: Calendar },
@@ -87,6 +90,7 @@ function getNavItemsForUser(user: SessionUser): NavItem[] {
     { label: "Dashboard", href: "/dashboard", icon: LayoutDashboard },
     { label: "Discover Mentors", href: "/mentors", icon: Compass },
     { label: "My Mentors", href: "/mentorships", icon: FolderKanban },
+    { label: "Groups", href: "/groups", icon: Users },
     { label: "Mentorship Requests", href: "/requests", icon: Inbox },
     { label: "Messages", href: "/messages", icon: MessageSquare },
     { label: "Sessions", href: "/sessions", icon: Calendar },
@@ -256,6 +260,7 @@ export function AppShell({
   );
 
   return (
+    <RealtimeProvider userId={user.id}>
     <DirectCallProvider
       currentUser={{
         id: user.id,
@@ -306,7 +311,7 @@ export function AppShell({
       {/* Main content */}
       <div
         className={`flex flex-col ${
-          isMessagesRoute && useBottomNav
+          isMessagesRoute
             ? "h-[100dvh] overflow-hidden"
             : "min-h-[100dvh]"
         } ${useBottomNav ? "" : "lg:pl-64"}`}
@@ -456,8 +461,11 @@ export function AppShell({
         >
           <ServiceWorkerRegister />
           <SessionSyncGuard expectedUserId={user.id} redirectOnUnauthenticated />
-          <PWAInstallPrompt />
-          {useBottomNav && (
+          {!isMessagesRoute && <PWAInstallPrompt />}
+          {(useBottomNav ||
+            pathname === "/mentorships" ||
+            pathname === "/groups" ||
+            pathname === "/requests") && (
             <PWAContextSubNav
               user={user}
               unreadNotifications={liveUnreadCount}
@@ -481,5 +489,6 @@ export function AppShell({
       )}
     </div>
     </DirectCallProvider>
+    </RealtimeProvider>
   );
 }

@@ -53,10 +53,19 @@ function formatCompactTimestamp(iso: string, bucket: "Today" | "Yesterday" | "Ot
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   if (bucket === "Others") {
-    return date.toLocaleDateString([], { month: "short", day: "numeric" });
+    return date.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    });
   }
   return date
-    .toLocaleTimeString([], { hour: "numeric", minute: "2-digit", hour12: true })
+    .toLocaleTimeString("en-US", {
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+      timeZone: "UTC",
+    })
     .replace(/\s+/g, "")
     .toLowerCase();
 }

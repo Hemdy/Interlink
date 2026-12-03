@@ -21,6 +21,7 @@ import {
   serializeDirectCall,
 } from "@/features/messaging/infrastructure/conversationQueries";
 import { createNotification } from "@/lib/notifications/service";
+import { publishRealtimeEvent } from "@/lib/realtime/bus";
 
 export async function GET(
   _request: Request,
@@ -160,7 +161,23 @@ export async function POST(
       actionUrl: `/messages?chat=${id}&call=${inserted.id}`,
     });
 
-    return created({ call: serializeDirectCall(inserted) });
+    const serialized = serializeDirectCall(inserted);
+    void publishRealtimeEvent([otherUserId], {
+      type: "call:incoming",
+      call: serialized,
+      caller: {
+        id: user.id,
+        firstName: user.firstName,
+        lastName: user.lastName,
+        profileImage: user.profileImage ?? null,
+      },
+    });
+    void publishRealtimeEvent([user.id], {
+      type: "call:updated",
+      call: serialized,
+    });
+
+    return created({ call: serialized });
   } catch (error) {
     return handleRouteError("conversations/[id]/calls/POST", error);
   }

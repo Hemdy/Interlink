@@ -18,6 +18,7 @@ import {
 import { getCurrentUser } from "@/lib/auth/session";
 import { getActiveGroupRecipientIds } from "@/features/groups/infrastructure/groupQueries";
 import { createNotification } from "@/lib/notifications/service";
+import { publishRealtimeEvent } from "@/lib/realtime/bus";
 
 async function canAccessGroupMessages(groupId: string, userId: string): Promise<boolean> {
   const db = getDb();
@@ -168,21 +169,29 @@ export async function POST(
       ),
     );
 
-    return created({
-      message: inserted
-        ? {
-            id: inserted.id,
-            groupId: inserted.groupId,
-            senderId: inserted.senderId,
-            senderName: `${user.firstName} ${user.lastName}`.trim(),
-            senderImage: user.profileImage ?? null,
-            replyToMessageId: inserted.replyToMessageId ?? null,
-            content: inserted.content,
-            attachmentUrl: inserted.attachmentUrl,
-            createdAt: inserted.createdAt.toISOString(),
-          }
-        : null,
-    });
+    const payloadMsg = inserted
+      ? {
+          id: inserted.id,
+          groupId: inserted.groupId,
+          senderId: inserted.senderId,
+          senderName: `${user.firstName} ${user.lastName}`.trim(),
+          senderImage: user.profileImage ?? null,
+          replyToMessageId: inserted.replyToMessageId ?? null,
+          content: inserted.content,
+          attachmentUrl: inserted.attachmentUrl,
+          createdAt: inserted.createdAt.toISOString(),
+        }
+      : null;
+
+    if (payloadMsg) {
+      void publishRealtimeEvent([...recipients, user.id], {
+        type: "group:message",
+        groupId: id,
+        message: payloadMsg,
+      });
+    }
+
+    return created({ message: payloadMsg });
   } catch (error) {
     return handleRouteError("groups/[id]/messages/POST", error);
   }

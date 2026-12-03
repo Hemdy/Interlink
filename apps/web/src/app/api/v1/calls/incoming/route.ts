@@ -18,7 +18,7 @@ export async function GET() {
     if (!user) return apiError("Authentication required.", 401);
 
     const db = getDb();
-    await expireStaleRingingCalls(db);
+    await expireStaleRingingCalls(db, user.id);
 
     const [ringingRow] = await db
       .select({

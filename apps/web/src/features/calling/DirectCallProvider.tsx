@@ -24,6 +24,8 @@ import {
 } from "lucide-react";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useToast } from "@/components/ui/ToastProvider";
+import { useRealtimeSubscription } from "@/features/realtime/RealtimeProvider";
+import type { DirectCallRecord } from "@/features/messaging/infrastructure/conversationQueries";
 
 export interface CallParticipantSummary {
   id: string;
@@ -32,24 +34,7 @@ export interface CallParticipantSummary {
   profileImage?: string | null;
 }
 
-export interface DirectCallRecord {
-  id: string;
-  conversationId: string;
-  mentorshipId: string;
-  callerId: string;
-  calleeId: string;
-  callType: "audio" | "video";
-  status: "ringing" | "active" | "ended" | "declined" | "missed" | "cancelled";
-  offerSdp: { type: string; sdp: string } | null;
-  answerSdp: { type: string; sdp: string } | null;
-  callerCandidates: Record<string, unknown>[];
-  calleeCandidates: Record<string, unknown>[];
-  startedAt: string;
-  answeredAt: string | null;
-  endedAt: string | null;
-  endedBy: string | null;
-  durationSeconds: number | null;
-}
+export type { DirectCallRecord };
 
 type CallPhase = "outgoing" | "incoming" | "active" | "ended";
 
@@ -367,169 +352,212 @@ export function DirectCallProvider({
     return () => window.clearInterval(timer);
   }, [session]);
 
-  // Global polling for incoming calls (when idle)
-  useEffect(() => {
-    const pollIncoming = async () => {
-      if (sessionRef.current && sessionRef.current.phase !== "ended") return;
-      try {
-        const res = await fetch("/api/v1/calls/incoming", { cache: "no-store" });
-        if (!res.ok) return;
-        const json = (await res.json()) as {
-          data?: {
-            incomingCall: (DirectCallRecord & { caller: CallParticipantSummary }) | null;
-          };
+  const syncIncomingCallsOnce = useCallback(async () => {
+    if (sessionRef.current && sessionRef.current.phase !== "ended") return;
+    try {
+      const res = await fetch("/api/v1/calls/incoming", { cache: "no-store" });
+      if (!res.ok) return;
+      const json = (await res.json()) as {
+        data?: {
+          incomingCall: (DirectCallRecord & { caller: CallParticipantSummary }) | null;
         };
-        const incoming = json.data?.incomingCall;
-        if (!incoming) return;
-        if (ignoredCallIdsRef.current.has(incoming.id)) return;
-        if (sessionRef.current?.call.id === incoming.id) return;
+      };
+      const incoming = json.data?.incomingCall;
+      if (!incoming) return;
+      if (ignoredCallIdsRef.current.has(incoming.id)) return;
+      if (sessionRef.current?.call.id === incoming.id) return;
 
-        startRingTone("incoming");
-        setSession({
-          call: incoming,
-          partner: incoming.caller,
-          direction: "incoming",
-          phase: "incoming",
-          endedReason: null,
-          minimized: false,
-          elapsedSeconds: 0,
-          micMuted: false,
-          cameraEnabled: incoming.callType === "video",
-          mediaWarning: null,
-          connectionState: "ringing",
-        });
+      startRingTone("incoming");
+      setSession({
+        call: incoming,
+        partner: incoming.caller,
+        direction: "incoming",
+        phase: "incoming",
+        endedReason: null,
+        minimized: false,
+        elapsedSeconds: 0,
+        micMuted: false,
+        cameraEnabled: incoming.callType === "video",
+        mediaWarning: null,
+        connectionState: "ringing",
+      });
 
-        if (
-          typeof window !== "undefined" &&
-          "Notification" in window &&
-          window.Notification.permission === "granted" &&
-          document.hidden
-        ) {
-          const callerName =
-            `${incoming.caller.firstName} ${incoming.caller.lastName}`.trim();
-          new window.Notification(
-            `Incoming ${incoming.callType === "video" ? "Video" : "Voice"} Call`,
-            {
-              body: `${callerName} is calling you on Interlink`,
-            },
-          );
-        }
-      } catch {
-        // ignore transient polling failure
+      if (
+        typeof window !== "undefined" &&
+        "Notification" in window &&
+        window.Notification.permission === "granted" &&
+        document.hidden
+      ) {
+        const callerName =
+          `${incoming.caller.firstName} ${incoming.caller.lastName}`.trim();
+        new window.Notification(
+          `Incoming ${incoming.callType === "video" ? "Video" : "Voice"} Call`,
+          {
+            body: `${callerName} is calling you on Interlink`,
+          },
+        );
       }
-    };
-
-    void pollIncoming();
-    const interval = window.setInterval(() => {
-      void pollIncoming();
-    }, 2500);
-
-    return () => window.clearInterval(interval);
+    } catch {
+      // ignore transient check failure
+    }
   }, [startRingTone]);
 
-  // Poll signaling state for an ongoing outgoing/incoming/active call
+  // One-time initial check + visibility wake-up sync (no background interval polling)
+  useEffect(() => {
+    void syncIncomingCallsOnce();
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void syncIncomingCallsOnce();
+      }
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
+  }, [syncIncomingCallsOnce]);
+
+  const applyRemoteCallSnapshot = useCallback(
+    async (updated: DirectCallRecord) => {
+      const latest = sessionRef.current;
+      if (!latest || latest.call.id !== updated.id) return;
+
+      if (updated.status === "ended") {
+        const secs = updated.durationSeconds ?? latest.elapsedSeconds;
+        transitionToEnded(
+          updated,
+          secs > 0 ? `Call ended · ${formatClock(secs)}` : "Call ended",
+        );
+        return;
+      }
+      if (updated.status === "declined") {
+        transitionToEnded(updated, "Call declined");
+        return;
+      }
+      if (updated.status === "missed") {
+        transitionToEnded(updated, "No answer");
+        return;
+      }
+      if (updated.status === "cancelled") {
+        transitionToEnded(updated, "Call cancelled");
+        return;
+      }
+
+      const pc = pcRef.current;
+
+      if (updated.status === "active" && latest.phase !== "active") {
+        stopRingTone();
+        setSession((prev) =>
+          prev
+            ? {
+                ...prev,
+                call: updated,
+                phase: "active",
+                connectionState: pc?.connectionState ?? "connecting",
+              }
+            : prev,
+        );
+      } else {
+        setSession((prev) => (prev ? { ...prev, call: updated } : prev));
+      }
+
+      if (
+        pc &&
+        latest.direction === "outgoing" &&
+        updated.answerSdp &&
+        !appliedAnswerRef.current
+      ) {
+        appliedAnswerRef.current = true;
+        try {
+          await pc.setRemoteDescription(
+            new RTCSessionDescription({
+              type: updated.answerSdp.type as RTCSdpType,
+              sdp: updated.answerSdp.sdp,
+            }),
+          );
+        } catch {
+          // ignore mismatched SDP state
+        }
+      }
+
+      if (pc && pc.remoteDescription) {
+        const peerCandidates =
+          latest.direction === "outgoing"
+            ? updated.calleeCandidates
+            : updated.callerCandidates;
+        if (peerCandidates.length > appliedCandidateCountRef.current) {
+          const fresh = peerCandidates.slice(appliedCandidateCountRef.current);
+          appliedCandidateCountRef.current = peerCandidates.length;
+          for (const c of fresh) {
+            try {
+              await pc.addIceCandidate(
+                new RTCIceCandidate(c as RTCIceCandidateInit),
+              );
+            } catch {
+              // ignore invalid ICE candidate
+            }
+          }
+        }
+      }
+    },
+    [stopRingTone, transitionToEnded],
+  );
+
+  // Instantaneous SSE-driven signaling & incoming call notifications
+  useRealtimeSubscription((event) => {
+    if (event.type === "call:incoming") {
+      const incoming = event.call;
+      if (ignoredCallIdsRef.current.has(incoming.id)) return;
+      if (sessionRef.current && sessionRef.current.phase !== "ended") return;
+
+      startRingTone("incoming");
+      setSession({
+        call: incoming,
+        partner: event.caller,
+        direction: "incoming",
+        phase: "incoming",
+        endedReason: null,
+        minimized: false,
+        elapsedSeconds: 0,
+        micMuted: false,
+        cameraEnabled: incoming.callType === "video",
+        mediaWarning: null,
+        connectionState: "ringing",
+      });
+      return;
+    }
+
+    if (event.type === "call:updated") {
+      void applyRemoteCallSnapshot(event.call);
+    }
+  });
+
+  // Safety signaling sync ONLY during ringing handshake (stops immediately once active & connected)
   useEffect(() => {
     const current = session;
-    if (!current || current.phase === "ended" || current.call.id.startsWith("pending-call-")) return;
+    if (
+      !current ||
+      current.phase === "ended" ||
+      current.call.id.startsWith("pending-call-") ||
+      (current.phase === "active" && current.connectionState === "connected")
+    ) {
+      return;
+    }
 
     const callId = current.call.id;
     const interval = window.setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
       try {
         const res = await fetch(`/api/v1/calls/${callId}`, { cache: "no-store" });
         if (!res.ok) return;
         const json = (await res.json()) as { data?: { call: DirectCallRecord } };
-        const updated = json.data?.call;
-        if (!updated) return;
-
-        const latest = sessionRef.current;
-        if (!latest || latest.call.id !== callId) return;
-
-        if (updated.status === "ended") {
-          const secs = updated.durationSeconds ?? latest.elapsedSeconds;
-          transitionToEnded(
-            updated,
-            secs > 0 ? `Call ended · ${formatClock(secs)}` : "Call ended",
-          );
-          return;
-        }
-        if (updated.status === "declined") {
-          transitionToEnded(updated, "Call declined");
-          return;
-        }
-        if (updated.status === "missed") {
-          transitionToEnded(updated, "No answer");
-          return;
-        }
-        if (updated.status === "cancelled") {
-          transitionToEnded(updated, "Call cancelled");
-          return;
-        }
-
-        const pc = pcRef.current;
-
-        if (updated.status === "active" && latest.phase !== "active") {
-          stopRingTone();
-          setSession((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  call: updated,
-                  phase: "active",
-                  connectionState: pc?.connectionState ?? "connecting",
-                }
-              : prev,
-          );
-        } else {
-          setSession((prev) => (prev ? { ...prev, call: updated } : prev));
-        }
-
-        // Apply remote SDP answer for caller
-        if (
-          pc &&
-          latest.direction === "outgoing" &&
-          updated.answerSdp &&
-          !appliedAnswerRef.current
-        ) {
-          appliedAnswerRef.current = true;
-          try {
-            await pc.setRemoteDescription(
-              new RTCSessionDescription({
-                type: updated.answerSdp.type as RTCSdpType,
-                sdp: updated.answerSdp.sdp,
-              }),
-            );
-          } catch {
-            // ignore mismatched SDP state
-          }
-        }
-
-        // Apply trickle ICE candidates from peer
-        if (pc && pc.remoteDescription) {
-          const peerCandidates =
-            latest.direction === "outgoing"
-              ? updated.calleeCandidates
-              : updated.callerCandidates;
-          if (peerCandidates.length > appliedCandidateCountRef.current) {
-            const fresh = peerCandidates.slice(appliedCandidateCountRef.current);
-            appliedCandidateCountRef.current = peerCandidates.length;
-            for (const c of fresh) {
-              try {
-                await pc.addIceCandidate(
-                  new RTCIceCandidate(c as RTCIceCandidateInit),
-                );
-              } catch {
-                // ignore invalid ICE candidate
-              }
-            }
-          }
+        if (json.data?.call) {
+          await applyRemoteCallSnapshot(json.data.call);
         }
       } catch {
         // ignore transient signaling error
       }
-    }, 900);
+    }, 4000);
 
     return () => window.clearInterval(interval);
-  }, [session?.call.id, session?.phase, stopRingTone, transitionToEnded]);
+  }, [session?.call.id, session?.phase, session?.connectionState, applyRemoteCallSnapshot]);
 
   const startCall = useCallback(
     async ({
@@ -590,13 +618,43 @@ export function DirectCallProvider({
       }
       localStreamRef.current = stream;
 
+      const flushIceCandidate = async (
+        callId: string,
+        candidate: RTCIceCandidate,
+      ) => {
+        const payload = candidate.toJSON();
+        await fetch(`/api/v1/calls/${callId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "candidate",
+            candidate: {
+              candidate: payload.candidate ?? "",
+              sdpMid: payload.sdpMid ?? null,
+              sdpMLineIndex: payload.sdpMLineIndex ?? null,
+              usernameFragment: payload.usernameFragment ?? null,
+            },
+          }),
+        }).catch(() => undefined);
+      };
+
       let offerPayload: { type: string; sdp: string } | null = null;
+      const pendingIceCandidates: RTCIceCandidate[] = [];
+      let resolvedCallId: string | null = null;
       const tempPc =
         typeof RTCPeerConnection !== "undefined"
           ? new RTCPeerConnection(RTC_CONFIGURATION)
           : null;
 
       if (tempPc) {
+        tempPc.onicecandidate = (event) => {
+          if (!event.candidate) return;
+          if (resolvedCallId) {
+            void flushIceCandidate(resolvedCallId, event.candidate);
+          } else {
+            pendingIceCandidates.push(event.candidate);
+          }
+        };
         if (stream) {
           for (const track of stream.getTracks()) {
             tempPc.addTrack(track, stream);
@@ -649,7 +707,29 @@ export function DirectCallProvider({
           return;
         }
 
+        // Handle call glare: partner is already ringing us on this conversation
+        if (createdCall.callerId !== currentUser.id && createdCall.status === "ringing") {
+          if (tempPc) tempPc.close();
+          cleanupPeerAndStreams();
+          startRingTone("incoming");
+          setSession({
+            call: createdCall,
+            partner,
+            direction: "incoming",
+            phase: "incoming",
+            endedReason: null,
+            minimized: false,
+            elapsedSeconds: 0,
+            micMuted: false,
+            cameraEnabled: createdCall.callType === "video",
+            mediaWarning: null,
+            connectionState: "ringing",
+          });
+          return;
+        }
+
         if (tempPc) {
+          resolvedCallId = createdCall.id;
           const remoteStream = new MediaStream();
           remoteStreamRef.current = remoteStream;
           pcRef.current = tempPc;
@@ -662,27 +742,15 @@ export function DirectCallProvider({
             }
             attachMediaElements();
           };
-          tempPc.onicecandidate = (event) => {
-            if (!event.candidate) return;
-            const c = event.candidate.toJSON();
-            void fetch(`/api/v1/calls/${createdCall.id}`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                action: "candidate",
-                candidate: {
-                  candidate: c.candidate ?? "",
-                  sdpMid: c.sdpMid ?? null,
-                  sdpMLineIndex: c.sdpMLineIndex ?? null,
-                  usernameFragment: c.usernameFragment ?? null,
-                },
-              }),
-            }).catch(() => undefined);
-          };
           tempPc.onconnectionstatechange = () => {
             const st = tempPc.connectionState;
             setSession((prev) => (prev ? { ...prev, connectionState: st } : prev));
           };
+          if (pendingIceCandidates.length > 0) {
+            for (const c of pendingIceCandidates.splice(0)) {
+              void flushIceCandidate(createdCall.id, c);
+            }
+          }
         }
 
         setSession((prev) =>
@@ -1063,7 +1131,7 @@ export function DirectCallProvider({
               </div>
             )}
 
-            {(!isVideoCall || session.phase !== "active") && (
+            {(!isVideoCall || session.phase !== "active" || !session.cameraEnabled) && (
               <div className="relative mb-6">
                 {(session.phase === "outgoing" || session.phase === "incoming") && (
                   <>

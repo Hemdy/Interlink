@@ -11,6 +11,7 @@ import { apiError, created, ensureDatabaseConfigured, ok, parseBody } from "@/li
 import { getCurrentUser } from "@/lib/auth/session";
 import { getMentorshipForParticipant } from "@/features/mentorships/infrastructure/mentorshipQueries";
 import { createNotification } from "@/lib/notifications/service";
+import { publishRealtimeEvent } from "@/lib/realtime/bus";
 
 export async function GET(
   _request: Request,
@@ -48,6 +49,8 @@ export async function GET(
     .update(messages)
     .set({ readAt: new Date() })
     .where(and(eq(messages.conversationId, id), ne(messages.senderId, user.id)));
+
+  void publishRealtimeEvent([user.id], { type: "messages:unread" });
 
   return ok({ messages: msgRows });
 }
@@ -149,6 +152,23 @@ export async function POST(
     relatedEntityId: mentorship.id,
     actionUrl: `/mentorships/${mentorship.id}`,
   });
+
+  if (msg) {
+    const serialized = {
+      id: msg.id,
+      senderId: msg.senderId,
+      replyToMessageId: msg.replyToMessageId ?? null,
+      content: msg.content,
+      attachmentUrl: msg.attachmentUrl,
+      createdAt: msg.createdAt.toISOString(),
+    };
+    void publishRealtimeEvent([otherUserId, user.id], {
+      type: "dm:message",
+      conversationId: id,
+      message: serialized,
+    });
+    void publishRealtimeEvent([otherUserId], { type: "messages:unread" });
+  }
 
   return created({ message: msg });
 }

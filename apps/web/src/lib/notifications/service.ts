@@ -11,6 +11,8 @@ import {
   enqueueAndDispatchPush,
   getUserNotificationChannels,
 } from "@/lib/notifications/push";
+import { getUnreadNotificationCount } from "@/lib/notifications/unread";
+import { publishRealtimeEvent } from "@/lib/realtime/bus";
 
 export async function createNotification(input: {
   userId: string;
@@ -36,6 +38,11 @@ export async function createNotification(input: {
       type: input.type,
       relatedEntityId: input.relatedEntityId ?? null,
       actionUrl: input.actionUrl ?? null,
+    });
+    const unreadCount = await getUnreadNotificationCount(input.userId);
+    void publishRealtimeEvent([input.userId], {
+      type: "notifications:sync",
+      unreadCount,
     });
   }
 

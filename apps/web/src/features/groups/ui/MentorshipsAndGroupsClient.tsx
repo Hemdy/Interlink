@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   Users,
   Video,
+  X,
 } from "lucide-react";
 import { Badge, Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -38,11 +39,13 @@ export function MentorshipsAndGroupsClient({
   mentorshipsList,
   initialMyGroups,
   initialDiscoverableGroups,
+  section = "all",
 }: {
   isMentor: boolean;
   mentorshipsList: MentorshipListCardItem[];
   initialMyGroups: MentorshipGroupSummary[];
   initialDiscoverableGroups: MentorshipGroupSummary[];
+  section?: "mentorships" | "groups" | "all";
 }) {
   const router = useRouter();
   const { pushToast } = useToast();
@@ -187,9 +190,13 @@ export function MentorshipsAndGroupsClient({
     }
   }
 
+  const showGroupsSection = section === "all" || section === "groups";
+  const showMentorshipsSection = section === "all" || section === "mentorships";
+
   return (
     <div className="space-y-8">
       {/* SECTION 1: MENTORSHIP GROUPS */}
+      {showGroupsSection && (
       <section aria-label="Mentorship Groups" className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -386,8 +393,10 @@ export function MentorshipsAndGroupsClient({
           </div>
         )}
       </section>
+      )}
 
       {/* SECTION 2: 1-ON-1 MENTORSHIPS */}
+      {showMentorshipsSection && (
       <section aria-label="1-on-1 Mentorships" className="space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div>
@@ -477,6 +486,7 @@ export function MentorshipsAndGroupsClient({
           </div>
         )}
       </section>
+      )}
 
       {/* Mentor Create Group Modal */}
       <Modal
@@ -484,73 +494,170 @@ export function MentorshipsAndGroupsClient({
         onClose={() => setCreateOpen(false)}
         title="Create Mentorship Group"
         maxWidthClass="max-w-lg"
+        containerClassName="overflow-hidden rounded-3xl border border-interlink-border/80 bg-interlink-surface shadow-modal"
+        hideCloseButton
       >
-        <form onSubmit={handleCreateGroup} className="space-y-4">
+        <div className="flex items-start justify-between gap-4 border-b border-interlink-border/70 px-6 py-5">
+          <div className="flex items-start gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-interlink-forest/12 text-interlink-forest">
+              <Users className="h-5 w-5" aria-hidden="true" />
+            </div>
+            <div>
+              <h2 className="font-display text-lg font-semibold leading-tight text-interlink-ink">
+                Create Mentorship Group
+              </h2>
+              <p className="mt-1 text-xs leading-relaxed text-interlink-muted">
+                Set up a shared cohort room for group messaging, invite links, and live calls.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCreateOpen(false)}
+            aria-label="Close modal"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-interlink-border/80 text-interlink-muted transition-colors hover:bg-interlink-app-bg hover:text-interlink-ink focus-ring"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        <form onSubmit={handleCreateGroup} className="space-y-5 p-6">
           {createError && <ErrorAlert message={createError} />}
-          <Input
-            label="Group Name"
-            placeholder="e.g., Frontend System Design Circle"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            required
-          />
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+
+          <div className="space-y-4">
             <Input
-              label="Topic / Focus"
-              placeholder="e.g., Frontend Architecture"
-              value={topic}
-              onChange={(e) => setTopic(e.target.value)}
+              label="Group Name"
+              name="groupName"
+              placeholder="e.g., Frontend System Design Circle"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
               required
             />
-            <Input
-              label="Max Members"
-              type="number"
-              min={2}
-              max={200}
-              value={maxMembers}
-              onChange={(e) => setMaxMembers(e.target.value)}
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-12">
+              <div className="sm:col-span-8">
+                <Input
+                  label="Topic / Focus"
+                  name="groupTopic"
+                  placeholder="e.g., Frontend Architecture"
+                  value={topic}
+                  onChange={(e) => setTopic(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="sm:col-span-4">
+                <Input
+                  label="Max Members"
+                  name="groupMaxMembers"
+                  type="number"
+                  min={2}
+                  max={200}
+                  value={maxMembers}
+                  onChange={(e) => setMaxMembers(e.target.value)}
+                  required
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {["Career Growth", "System Design", "Frontend", "Interview Prep"].map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => setTopic(chip)}
+                  className={`rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    topic === chip
+                      ? "bg-interlink-forest/15 text-interlink-forest"
+                      : "border border-interlink-border/80 bg-interlink-app-bg/70 text-interlink-muted hover:border-interlink-forest/40 hover:text-interlink-ink"
+                  }`}
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
+
+            <Textarea
+              label="Group Description & Expectations"
+              name="groupDescription"
+              placeholder="Share what members will learn, collaborate on, and discuss in this room..."
+              hint="Visible on the group card so mentees know if it fits their goals."
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              rows={3}
               required
             />
           </div>
-          <Textarea
-            label="Group Description & Expectations"
-            placeholder="Share what members will learn, collaborate on, and discuss in this room..."
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            rows={3}
-            required
-          />
 
-          <div className="space-y-2 rounded-2xl bg-interlink-app-bg p-3.5 text-xs">
-            <label className="flex items-center justify-between gap-2 cursor-pointer">
-              <span className="font-medium text-interlink-ink">
-                List in Discover Available Groups
-              </span>
-              <input
-                type="checkbox"
-                checked={isDiscoverable}
-                onChange={(e) => setIsDiscoverable(e.target.checked)}
-                className="h-4 w-4 accent-interlink-forest"
-              />
-            </label>
-            <label className="flex items-center justify-between gap-2 cursor-pointer">
-              <span className="font-medium text-interlink-ink">
-                Require mentor approval to join from directory
-              </span>
-              <input
-                type="checkbox"
-                checked={requireApproval}
-                onChange={(e) => setRequireApproval(e.target.checked)}
-                className="h-4 w-4 accent-interlink-forest"
-              />
-            </label>
+          <div className="space-y-3 rounded-2xl border border-interlink-border/70 bg-interlink-app-bg/75 p-4">
+            <p className="text-[11px] font-semibold uppercase tracking-wider text-interlink-muted">
+              Privacy &amp; Access
+            </p>
+
+            <div className="flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-interlink-ink">
+                  List in Discover Available Groups
+                </p>
+                <p className="text-[11px] text-interlink-muted">
+                  Allow mentees to find and browse this cohort in the directory.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isDiscoverable}
+                aria-label="List in Discover Available Groups"
+                onClick={() => setIsDiscoverable((prev) => !prev)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-ring ${
+                  isDiscoverable ? "bg-interlink-forest" : "bg-interlink-border"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                    isDiscoverable ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="border-t border-interlink-border/50 pt-3 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-interlink-ink">
+                  Require mentor approval to join
+                </p>
+                <p className="text-[11px] text-interlink-muted">
+                  Review and approve directory join requests before mentees enter.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={requireApproval}
+                aria-label="Require mentor approval to join from directory"
+                onClick={() => setRequireApproval((prev) => !prev)}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full transition-colors focus-ring ${
+                  requireApproval ? "bg-interlink-forest" : "bg-interlink-border"
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                    requireApproval ? "translate-x-6" : "translate-x-1"
+                  }`}
+                />
+              </button>
+            </div>
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+          <div className="flex flex-col-reverse gap-2.5 border-t border-interlink-border/60 pt-4 sm:flex-row sm:items-center sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCreateOpen(false)}
+              className="w-full sm:w-auto"
+            >
               Cancel
             </Button>
-            <Button type="submit" loading={creating}>
+            <Button type="submit" loading={creating} className="w-full sm:w-auto">
               Create Group Room
             </Button>
           </div>

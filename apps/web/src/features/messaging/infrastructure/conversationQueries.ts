@@ -13,6 +13,7 @@ import {
 } from "@interlink/database";
 import { getMentorshipForParticipant } from "@/features/mentorships/infrastructure/mentorshipQueries";
 import { createNotification } from "@/lib/notifications/service";
+import { publishRealtimeEvent } from "@/lib/realtime/bus";
 
 export interface DirectCallRecord {
   id: string;
@@ -88,6 +89,7 @@ export async function recordCallSummaryMessage(
     callType: "audio" | "video";
     status: string;
     durationSeconds: number | null;
+    recipientIds?: string[];
   },
 ) {
   const now = new Date();
@@ -97,11 +99,14 @@ export async function recordCallSummaryMessage(
     params.durationSeconds,
   );
 
-  await db.insert(messages).values({
-    conversationId: params.conversationId,
-    senderId: params.actorId,
-    content,
-  });
+  const [inserted] = await db
+    .insert(messages)
+    .values({
+      conversationId: params.conversationId,
+      senderId: params.actorId,
+      content,
+    })
+    .returning();
 
   await db
     .update(conversations)
@@ -112,10 +117,41 @@ export async function recordCallSummaryMessage(
     .update(mentorships)
     .set({ lastActivityAt: now, updatedAt: now })
     .where(eq(mentorships.id, params.mentorshipId));
+
+  if (inserted && params.recipientIds && params.recipientIds.length > 0) {
+    void publishRealtimeEvent(params.recipientIds, {
+      type: "dm:message",
+      conversationId: params.conversationId,
+      message: {
+        id: inserted.id,
+        senderId: inserted.senderId,
+        replyToMessageId: inserted.replyToMessageId ?? null,
+        content: inserted.content,
+        attachmentUrl: inserted.attachmentUrl,
+        createdAt: inserted.createdAt.toISOString(),
+      },
+    });
+  }
 }
 
-export async function expireStaleRingingCalls(db: Database) {
+export async function expireStaleRingingCalls(db: Database, scopedUserId?: string) {
   const cutoff = new Date(Date.now() - 45_000);
+  const scopeCond = scopedUserId
+    ? and(
+        eq(directCalls.status, "ringing"),
+        lt(directCalls.startedAt, cutoff),
+        or(eq(directCalls.calleeId, scopedUserId), eq(directCalls.callerId, scopedUserId)),
+      )
+    : and(eq(directCalls.status, "ringing"), lt(directCalls.startedAt, cutoff));
+
+  // Avoid write locks on empty scans
+  const [candidate] = await db
+    .select({ id: directCalls.id })
+    .from(directCalls)
+    .where(scopeCond)
+    .limit(1);
+  if (!candidate) return;
+
   const expired = await db
     .update(directCalls)
     .set({
@@ -123,7 +159,7 @@ export async function expireStaleRingingCalls(db: Database) {
       endedAt: new Date(),
       updatedAt: new Date(),
     })
-    .where(and(eq(directCalls.status, "ringing"), lt(directCalls.startedAt, cutoff)))
+    .where(scopeCond)
     .returning();
 
   for (const row of expired) {
@@ -143,6 +179,12 @@ export async function expireStaleRingingCalls(db: Database) {
       callType: row.callType === "video" ? "video" : "audio",
       status: "missed",
       durationSeconds: null,
+      recipientIds: [row.callerId, row.calleeId],
+    });
+
+    void publishRealtimeEvent([row.callerId, row.calleeId], {
+      type: "call:updated",
+      call: serializeDirectCall(row),
     });
 
     await createNotification({
@@ -154,6 +196,34 @@ export async function expireStaleRingingCalls(db: Database) {
       actionUrl: `/messages?chat=${row.conversationId}`,
     });
   }
+}
+
+export async function countUserUnreadMessages(userId: string): Promise<number> {
+  if (!isDatabaseConfigured()) return 0;
+  const db = getDb();
+  const userMentorships = await db
+    .select({ id: mentorships.id })
+    .from(mentorships)
+    .where(or(eq(mentorships.mentorId, userId), eq(mentorships.menteeId, userId)));
+  if (userMentorships.length === 0) return 0;
+
+  const convRows = await db
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(inArray(conversations.mentorshipId, userMentorships.map((m) => m.id)));
+  if (convRows.length === 0) return 0;
+
+  const [row] = await db
+    .select({ total: count() })
+    .from(messages)
+    .where(
+      and(
+        inArray(messages.conversationId, convRows.map((c) => c.id)),
+        ne(messages.senderId, userId),
+        isNull(messages.readAt),
+      ),
+    );
+  return Number(row?.total ?? 0);
 }
 
 export async function findOrCreateDirectConversation(

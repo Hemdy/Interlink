@@ -102,6 +102,7 @@ function emitUnreadSync() {
 }
 
 export function resetNavigationUnreadCaches() {
+  if (typeof window === "undefined") return;
   cachedUnreadMessages = 0;
   lastUnreadFetchAt = 0;
   cachedUnreadNotifications = null;
@@ -112,6 +113,7 @@ export function resetNavigationUnreadCaches() {
 export function setOptimisticUnreadNotifications(
   nextOrUpdater: number | ((prev: number) => number),
 ) {
+  if (typeof window === "undefined") return;
   const prev = cachedUnreadNotifications ?? 0;
   cachedUnreadNotifications = Math.max(
     0,
@@ -124,6 +126,7 @@ export function setOptimisticUnreadNotifications(
 export function setOptimisticUnreadMessages(
   nextOrUpdater: number | ((prev: number) => number),
 ) {
+  if (typeof window === "undefined") return;
   cachedUnreadMessages = Math.max(
     0,
     typeof nextOrUpdater === "function"
@@ -139,9 +142,8 @@ export function useUnreadNotificationsCount(
   initialServerCount?: number,
 ): number {
   const [unreadNotifications, setUnreadNotifications] = useState(() => {
-    if (cachedUnreadNotifications === null && typeof initialServerCount === "number") {
-      cachedUnreadNotifications = initialServerCount;
-      lastNotifFetchAt = Date.now();
+    if (typeof window === "undefined") {
+      return initialServerCount ?? 0;
     }
     return cachedUnreadNotifications ?? initialServerCount ?? 0;
   });
@@ -176,15 +178,19 @@ export function useUnreadNotificationsCount(
         return;
       }
       try {
-        const res = await fetch("/api/v1/notifications", {
+        const res = await fetch("/api/v1/notifications?summary=1", {
           signal: controller.signal,
           cache: "no-store",
         });
         if (res.ok) {
           const json = (await res.json()) as {
-            data?: { notifications?: Array<{ isRead: boolean }> };
+            data?: { unreadCount?: number; notifications?: Array<{ isRead: boolean }> };
           };
-          if (Array.isArray(json.data?.notifications)) {
+          if (typeof json.data?.unreadCount === "number") {
+            cachedUnreadNotifications = json.data.unreadCount;
+            lastNotifFetchAt = Date.now();
+            setUnreadNotifications(cachedUnreadNotifications);
+          } else if (Array.isArray(json.data?.notifications)) {
             cachedUnreadNotifications = json.data.notifications.filter((n) => !n.isRead).length;
             lastNotifFetchAt = Date.now();
             setUnreadNotifications(cachedUnreadNotifications);
@@ -214,7 +220,9 @@ export function useUnreadNotificationsCount(
 }
 
 export function useUnreadMessagesCount(enabled: boolean): number {
-  const [unreadMessages, setUnreadMessages] = useState(cachedUnreadMessages);
+  const [unreadMessages, setUnreadMessages] = useState(() =>
+    typeof window === "undefined" ? 0 : cachedUnreadMessages,
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -233,7 +241,7 @@ export function useUnreadMessagesCount(enabled: boolean): number {
         return;
       }
       try {
-        const res = await fetch("/api/v1/conversations", {
+        const res = await fetch("/api/v1/conversations?summary=1", {
           signal: controller.signal,
           cache: "no-store",
         });

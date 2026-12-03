@@ -15,16 +15,13 @@ import {
   Heart,
   MapPin,
   MessageCircle,
-  Pencil,
   Play,
   Plus,
   Route,
-  Send,
   Share2,
   ShieldCheck,
   Sparkles,
   Target,
-  Trash2,
   Users,
   Video,
   Volume2,
@@ -110,6 +107,7 @@ interface FeedComment {
   id: string;
   authorId?: string;
   author: string;
+  authorImage?: string | null;
   text: string;
   timeLabel: string;
 }
@@ -289,7 +287,6 @@ export function PWAHomeFeedClient({
   });
   const [bookmarkedIds, setBookmarkedIds] = useState<Record<string, boolean>>({});
   const [openCommentKey, setOpenCommentKey] = useState<string | null>(null);
-  const [commentModalInstanceKey, setCommentModalInstanceKey] = useState<string | null>(null);
   const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
   const [userComments, setUserComments] = useState<Record<string, FeedComment[]>>({});
 
@@ -388,6 +385,7 @@ export function PWAHomeFeedClient({
         id: c.id,
         authorId: c.authorId,
         author: c.authorName,
+        authorImage: c.authorImage,
         text: c.content,
         timeLabel: formatDateTime(c.createdAt),
       })),
@@ -727,7 +725,9 @@ export function PWAHomeFeedClient({
 
     const newComment: FeedComment = {
       id: `u-${Date.now()}`,
+      authorId: user.id,
       author: `${user.firstName} ${user.lastName}`.trim() || "You",
+      authorImage: user.profileImage ?? null,
       text: raw,
       timeLabel: "Just now",
     };
@@ -1219,6 +1219,7 @@ export function PWAHomeFeedClient({
                     id: c.id,
                     authorId: c.authorId,
                     author: c.authorName,
+                    authorImage: c.authorImage,
                     text: c.content,
                     timeLabel: formatDateTime(c.createdAt),
                   }));
@@ -1321,7 +1322,9 @@ export function PWAHomeFeedClient({
                           commentsCount={postComments.length}
                           bookmarked={post.viewerHasBookmarked}
                           onLike={() => void toggleCommunityPostLike(post.id)}
-                          onComment={() => setCommentModalInstanceKey(entry.instanceKey)}
+                          onComment={() =>
+                            setOpenCommentKey(commentsOpen ? null : entry.instanceKey)
+                          }
                           onBookmark={() => void toggleCommunityPostBookmark(post.id)}
                           onShare={() =>
                             handleShare(post.title || post.authorName, `/dashboard?post=${post.id}`)
@@ -1331,6 +1334,34 @@ export function PWAHomeFeedClient({
                           bookmarkLabel="Save reel"
                           shareLabel="Share reel"
                         />
+
+                        {commentsOpen && (
+                          <CommentDrawer
+                            comments={postComments}
+                            draft={commentDrafts[entry.feedKey] ?? ""}
+                            currentUserId={user.id}
+                            currentUserAvatar={user.profileImage}
+                            currentUserFirstName={user.firstName}
+                            currentUserLastName={user.lastName}
+                            postAuthorId={post.authorId}
+                            variant="embedded"
+                            onDraftChange={(val) =>
+                              setCommentDrafts((prev) => ({
+                                ...prev,
+                                [entry.feedKey]: val,
+                              }))
+                            }
+                            onSubmit={(e) =>
+                              void submitCommunityPostComment(post.id, entry.feedKey, e)
+                            }
+                            onEditComment={(commentId, nextContent) =>
+                              editCommunityPostComment(post.id, commentId, nextContent)
+                            }
+                            onDeleteComment={(commentId) =>
+                              deleteCommunityPostComment(post.id, commentId)
+                            }
+                          />
+                        )}
                       </article>
                     );
                   }
@@ -1520,6 +1551,9 @@ export function PWAHomeFeedClient({
                             comments={postComments}
                             draft={commentDrafts[entry.feedKey] ?? ""}
                             currentUserId={user.id}
+                            currentUserAvatar={user.profileImage}
+                            currentUserFirstName={user.firstName}
+                            currentUserLastName={user.lastName}
                             postAuthorId={post.authorId}
                             variant="embedded"
                             onDraftChange={(val) =>
@@ -1640,7 +1674,9 @@ export function PWAHomeFeedClient({
                       commentsCount={comments.length}
                       bookmarked={isBookmarked}
                       onLike={() => toggleLike(entry.feedKey)}
-                      onComment={() => setCommentModalInstanceKey(entry.instanceKey)}
+                      onComment={() =>
+                        setOpenCommentKey(commentsOpen ? null : entry.instanceKey)
+                      }
                       onBookmark={() => toggleBookmark(entry.feedKey)}
                       onShare={() => handleShare(entry.reel.title, "/learn")}
                       likeLabel="Like reel"
@@ -1668,6 +1704,21 @@ export function PWAHomeFeedClient({
                         </>
                       }
                     />
+
+                    {commentsOpen && (
+                      <CommentDrawer
+                        comments={comments}
+                        draft={commentDrafts[entry.feedKey] ?? ""}
+                        currentUserAvatar={user.profileImage}
+                        currentUserFirstName={user.firstName}
+                        currentUserLastName={user.lastName}
+                        variant="embedded"
+                        onDraftChange={(val) =>
+                          setCommentDrafts((prev) => ({ ...prev, [entry.feedKey]: val }))
+                        }
+                        onSubmit={(e) => handleAddComment(entry.feedKey, e)}
+                      />
+                    )}
                   </article>
                 )}
 
@@ -1801,6 +1852,9 @@ export function PWAHomeFeedClient({
                         <CommentDrawer
                           comments={comments}
                           draft={commentDrafts[entry.feedKey] ?? ""}
+                          currentUserAvatar={user.profileImage}
+                          currentUserFirstName={user.firstName}
+                          currentUserLastName={user.lastName}
                           variant="embedded"
                           onDraftChange={(val) =>
                             setCommentDrafts((prev) => ({ ...prev, [entry.feedKey]: val }))
@@ -1885,6 +1939,7 @@ export function PWAHomeFeedClient({
                                 day: "numeric",
                                 hour: "2-digit",
                                 minute: "2-digit",
+                                timeZone: "UTC",
                               })}
                             </span>
                           )}
@@ -1956,6 +2011,9 @@ export function PWAHomeFeedClient({
                         <CommentDrawer
                           comments={comments}
                           draft={commentDrafts[entry.feedKey] ?? ""}
+                          currentUserAvatar={user.profileImage}
+                          currentUserFirstName={user.firstName}
+                          currentUserLastName={user.lastName}
                           variant="embedded"
                           onDraftChange={(val) =>
                             setCommentDrafts((prev) => ({ ...prev, [entry.feedKey]: val }))
@@ -1992,6 +2050,7 @@ export function PWAHomeFeedClient({
                               day: "numeric",
                               hour: "2-digit",
                               minute: "2-digit",
+                              timeZone: "UTC",
                             })}
                           </p>
                         </div>
@@ -2120,6 +2179,9 @@ export function PWAHomeFeedClient({
                       <CommentDrawer
                         comments={comments}
                         draft={commentDrafts[entry.feedKey] ?? ""}
+                        currentUserAvatar={user.profileImage}
+                        currentUserFirstName={user.firstName}
+                        currentUserLastName={user.lastName}
                         variant="embedded"
                         onDraftChange={(val) =>
                           setCommentDrafts((prev) => ({ ...prev, [entry.feedKey]: val }))
@@ -2331,83 +2393,25 @@ export function PWAHomeFeedClient({
           </div>
         )}
       </Modal>
-
-      {/* Comment Drawer Sheet Modal for Full-Screen Vertical Videos */}
-      {(() => {
-        const modalEntry = commentModalInstanceKey
-          ? displayedItems.find((item) => item.instanceKey === commentModalInstanceKey)
-          : undefined;
-
-        const isCommunity = modalEntry?.kind === "community_post";
-        const isReel = modalEntry?.kind === "reel";
-        const modalComments: FeedComment[] = isCommunity
-          ? modalEntry.post.comments.map((c) => ({
-              id: c.id,
-              authorId: c.authorId,
-              author: c.authorName,
-              text: c.content,
-              timeLabel: formatDateTime(c.createdAt),
-            }))
-          : modalEntry && "initialComments" in modalEntry
-            ? [...modalEntry.initialComments, ...(userComments[modalEntry.feedKey] ?? [])]
-            : [];
-
-        const modalTitle = isCommunity
-          ? modalEntry.post.title || `Comments on ${modalEntry.post.authorName}'s post`
-          : isReel
-            ? modalEntry.reel.title
-            : "Comments";
-
-        return (
-          <Modal
-            open={Boolean(modalEntry)}
-            onClose={() => setCommentModalInstanceKey(null)}
-            title={modalTitle}
-            maxWidthClass="max-w-lg"
-          >
-            {modalEntry && (
-              <div className="-mx-5 -mb-5 mt-1">
-                <CommentDrawer
-                  comments={modalComments}
-                  draft={commentDrafts[modalEntry.feedKey] ?? ""}
-                  currentUserId={isCommunity ? user.id : undefined}
-                  postAuthorId={isCommunity ? modalEntry.post.authorId : undefined}
-                  onDraftChange={(val) =>
-                    setCommentDrafts((prev) => ({ ...prev, [modalEntry.feedKey]: val }))
-                  }
-                  onSubmit={(e) => {
-                    if (isCommunity) {
-                      void submitCommunityPostComment(modalEntry.post.id, modalEntry.feedKey, e);
-                    } else {
-                      handleAddComment(modalEntry.feedKey, e);
-                    }
-                  }}
-                  onEditComment={
-                    isCommunity
-                      ? (commentId, nextContent) =>
-                          editCommunityPostComment(modalEntry.post.id, commentId, nextContent)
-                      : undefined
-                  }
-                  onDeleteComment={
-                    isCommunity
-                      ? (commentId) =>
-                          deleteCommunityPostComment(modalEntry.post.id, commentId)
-                      : undefined
-                  }
-                />
-              </div>
-            )}
-          </Modal>
-        );
-      })()}
     </div>
   );
+}
+
+function splitCommentAuthorName(author: string) {
+  const parts = author.trim().split(/\s+/).filter(Boolean);
+  return {
+    firstName: parts[0] || "U",
+    lastName: parts.slice(1).join(" "),
+  };
 }
 
 function CommentDrawer({
   comments,
   draft,
   currentUserId,
+  currentUserAvatar,
+  currentUserFirstName,
+  currentUserLastName,
   postAuthorId,
   variant = "modal",
   onDraftChange,
@@ -2418,6 +2422,9 @@ function CommentDrawer({
   comments: FeedComment[];
   draft: string;
   currentUserId?: string;
+  currentUserAvatar?: string | null;
+  currentUserFirstName?: string;
+  currentUserLastName?: string;
   postAuthorId?: string;
   variant?: "modal" | "embedded";
   onDraftChange: (value: string) => void;
@@ -2429,6 +2436,8 @@ function CommentDrawer({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
+  const composerInputRef = useRef<HTMLInputElement | null>(null);
 
   async function saveEdit(commentId: string) {
     if (!onEditComment) return;
@@ -2454,16 +2463,64 @@ function CommentDrawer({
     }
   }
 
+  function handleReply(author: string) {
+    const firstHandle = author.trim().split(/\s+/)[0];
+    if (!firstHandle) return;
+    const mention = `@${firstHandle} `;
+    if (!draft.startsWith(mention)) {
+      onDraftChange(draft.trim() ? `${mention}${draft}` : mention);
+    }
+    composerInputRef.current?.focus();
+  }
+
   return (
     <div
+      data-testid="ig-comment-section"
       className={
         isEmbedded
-          ? "bg-[#0d2016] px-4 py-3.5 text-emerald-50"
-          : "border-t border-interlink-border/60 bg-interlink-app-bg/50 px-4 py-3.5"
+          ? "border-t border-white/[0.08] bg-[#0b1b13] text-emerald-50"
+          : "border-t border-interlink-border/60 bg-interlink-surface"
       }
     >
+      <div
+        className={
+          isEmbedded
+            ? "flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5"
+            : "flex items-center justify-between border-b border-interlink-border/60 px-4 py-3 pr-11"
+        }
+      >
+        <div className="flex items-center gap-2">
+          <span
+            className={
+              isEmbedded
+                ? "text-xs font-semibold tracking-wide text-white"
+                : "text-sm font-semibold tracking-wide text-interlink-ink"
+            }
+          >
+            Comments
+          </span>
+          {comments.length > 0 && (
+            <span
+              className={
+                isEmbedded
+                  ? "rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-100/80"
+                  : "rounded-full bg-interlink-forest/10 px-2 py-0.5 text-[11px] font-semibold text-interlink-forest"
+              }
+            >
+              {comments.length}
+            </span>
+          )}
+        </div>
+      </div>
+
       {comments.length > 0 ? (
-        <ul className="mb-3 space-y-2.5">
+        <ul
+          className={
+            isEmbedded
+              ? "max-h-72 space-y-4 overflow-y-auto px-4 py-3.5"
+              : "max-h-[50dvh] space-y-4 overflow-y-auto px-4 py-3.5"
+          }
+        >
           {comments.map((comment) => {
             const isCommentAuthor = Boolean(
               currentUserId && comment.authorId && comment.authorId === currentUserId,
@@ -2476,73 +2533,111 @@ function CommentDrawer({
               onDeleteComment && (isCommentAuthor || isPostAuthor),
             );
             const isEditing = editingId === comment.id;
+            const isCommentLiked = Boolean(likedIds[comment.id]);
+            const { firstName, lastName } = splitCommentAuthorName(comment.author);
 
             return (
-              <li key={comment.id} className="text-xs leading-relaxed">
-                {isEditing ? (
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={editingText}
-                      onChange={(e) => setEditingText(e.target.value)}
-                      aria-label="Edit comment"
-                      className={
-                        isEmbedded
-                          ? "min-w-0 flex-1 rounded-full bg-[#163425] px-3 py-1.5 text-xs text-white placeholder:text-emerald-100/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/50"
-                          : "min-w-0 flex-1 rounded-full border border-interlink-border bg-interlink-surface px-3 py-1.5 text-xs text-interlink-ink focus:border-interlink-forest focus:outline-none"
-                      }
-                    />
-                    <button
-                      type="button"
-                      disabled={busyId === comment.id || !editingText.trim()}
-                      onClick={() => void saveEdit(comment.id)}
-                      aria-label="Save edited comment"
-                      className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-interlink-forest text-white disabled:opacity-40"
-                    >
-                      <Check className="h-3.5 w-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingId(null);
-                        setEditingText("");
-                      }}
-                      aria-label="Cancel comment edit"
-                      className={
-                        isEmbedded
-                          ? "inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-emerald-100 hover:text-white"
-                          : "inline-flex h-7 w-7 items-center justify-center rounded-full border border-interlink-border text-interlink-muted hover:text-interlink-ink"
-                      }
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <span
-                        className={
-                          isEmbedded ? "font-semibold text-white" : "font-semibold text-interlink-ink"
-                        }
-                      >
-                        {comment.author}
-                      </span>{" "}
-                      <span className={isEmbedded ? "text-emerald-100/85" : "text-interlink-ink/85"}>
-                        {comment.text}
-                      </span>
-                      <span
+              <li key={comment.id} className="flex items-start gap-2.5">
+                <UserAvatar
+                  src={comment.authorImage}
+                  firstName={firstName}
+                  lastName={lastName}
+                  size="xs"
+                  className={
+                    isEmbedded
+                      ? "mt-0.5 shrink-0 ring-1 ring-white/15"
+                      : "mt-0.5 shrink-0 ring-1 ring-interlink-border/70"
+                  }
+                />
+
+                <div className="min-w-0 flex-1">
+                  {isEditing ? (
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={editingText}
+                        onChange={(e) => setEditingText(e.target.value)}
+                        aria-label="Edit comment"
                         className={
                           isEmbedded
-                            ? "ml-2 text-[10px] text-emerald-100/55"
-                            : "ml-2 text-[10px] text-interlink-muted"
+                            ? "min-w-0 flex-1 rounded-full bg-[#163425] px-3 py-1.5 text-xs text-white placeholder:text-emerald-100/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/50"
+                            : "min-w-0 flex-1 rounded-full border border-interlink-border bg-interlink-app-bg px-3 py-1.5 text-xs text-interlink-ink focus:border-interlink-forest focus:outline-none"
+                        }
+                      />
+                      <button
+                        type="button"
+                        disabled={busyId === comment.id || !editingText.trim()}
+                        onClick={() => void saveEdit(comment.id)}
+                        aria-label="Save edited comment"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-interlink-forest text-white disabled:opacity-40"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(null);
+                          setEditingText("");
+                        }}
+                        aria-label="Cancel comment edit"
+                        className={
+                          isEmbedded
+                            ? "inline-flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-emerald-100 hover:text-white"
+                            : "inline-flex h-7 w-7 items-center justify-center rounded-full border border-interlink-border text-interlink-muted hover:text-interlink-ink"
                         }
                       >
-                        {comment.timeLabel}
-                      </span>
+                        <X className="h-3.5 w-3.5" />
+                      </button>
                     </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                        <span
+                          className={
+                            isEmbedded
+                              ? "text-[12.5px] font-semibold text-white"
+                              : "text-[12.5px] font-semibold text-interlink-ink"
+                          }
+                        >
+                          {comment.author}
+                        </span>
+                        <span
+                          className={
+                            isEmbedded
+                              ? "text-[11px] text-emerald-100/50"
+                              : "text-[11px] text-interlink-muted"
+                          }
+                        >
+                          {comment.timeLabel}
+                        </span>
+                      </div>
 
-                    {(canEdit || canDelete) && (
-                      <div className="flex shrink-0 items-center gap-1">
+                      <p
+                        className={
+                          isEmbedded
+                            ? "mt-0.5 break-words text-[13px] leading-snug text-emerald-50/90"
+                            : "mt-0.5 break-words text-[13px] leading-snug text-interlink-ink/90"
+                        }
+                      >
+                        {comment.text}
+                      </p>
+
+                      <div
+                        className={
+                          isEmbedded
+                            ? "mt-1.5 flex items-center gap-3.5 text-[11px] font-semibold text-emerald-100/55"
+                            : "mt-1.5 flex items-center gap-3.5 text-[11px] font-semibold text-interlink-muted"
+                        }
+                      >
+                        <button
+                          type="button"
+                          onClick={() => handleReply(comment.author)}
+                          className={
+                            isEmbedded ? "hover:text-emerald-200" : "hover:text-interlink-ink"
+                          }
+                        >
+                          Reply
+                        </button>
                         {canEdit && (
                           <button
                             type="button"
@@ -2554,11 +2649,11 @@ function CommentDrawer({
                             aria-label="Edit comment"
                             className={
                               isEmbedded
-                                ? "rounded p-1 text-emerald-100/65 hover:text-emerald-300"
-                                : "rounded p-1 text-interlink-muted hover:text-interlink-forest"
+                                ? "hover:text-emerald-300"
+                                : "hover:text-interlink-forest"
                             }
                           >
-                            <Pencil className="h-3 w-3" />
+                            Edit
                           </button>
                         )}
                         {canDelete && (
@@ -2568,49 +2663,130 @@ function CommentDrawer({
                             onClick={() => void removeComment(comment.id)}
                             aria-label="Delete comment"
                             className={
-                              isEmbedded
-                                ? "rounded p-1 text-emerald-100/65 hover:text-rose-400"
-                                : "rounded p-1 text-interlink-muted hover:text-red-600"
+                              isEmbedded ? "hover:text-rose-400" : "hover:text-red-600"
                             }
                           >
-                            <Trash2 className="h-3 w-3" />
+                            Delete
                           </button>
                         )}
                       </div>
+                    </>
+                  )}
+                </div>
+
+                {!isEditing && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setLikedIds((prev) => ({
+                        ...prev,
+                        [comment.id]: !prev[comment.id],
+                      }))
+                    }
+                    aria-label="Like comment"
+                    aria-pressed={isCommentLiked}
+                    className={
+                      isEmbedded
+                        ? "flex shrink-0 flex-col items-center gap-0.5 pt-1 text-emerald-100/50 transition-colors hover:text-rose-400"
+                        : "flex shrink-0 flex-col items-center gap-0.5 pt-1 text-interlink-muted transition-colors hover:text-rose-500"
+                    }
+                  >
+                    <Heart
+                      className={`h-3.5 w-3.5 ${
+                        isCommentLiked ? "fill-rose-500 text-rose-500" : ""
+                      }`}
+                    />
+                    {isCommentLiked && (
+                      <span className="text-[10px] leading-none text-rose-400">1</span>
                     )}
-                  </div>
+                  </button>
                 )}
               </li>
             );
           })}
         </ul>
       ) : (
-        <p className={isEmbedded ? "mb-3 text-xs text-emerald-100/65" : "mb-3 text-xs text-interlink-muted"}>
-          Be the first to share a note or question.
-        </p>
+        <div className="px-4 py-7 text-center">
+          <MessageCircle
+            className={
+              isEmbedded
+                ? "mx-auto mb-2 h-6 w-6 text-emerald-100/40"
+                : "mx-auto mb-2 h-6 w-6 text-interlink-muted/60"
+            }
+          />
+          <p
+            className={
+              isEmbedded
+                ? "text-xs font-semibold text-white"
+                : "text-xs font-semibold text-interlink-ink"
+            }
+          >
+            No comments yet
+          </p>
+          <p
+            className={
+              isEmbedded
+                ? "mt-0.5 text-[11px] text-emerald-100/55"
+                : "mt-0.5 text-[11px] text-interlink-muted"
+            }
+          >
+            Start the conversation.
+          </p>
+        </div>
       )}
 
-      <form onSubmit={onSubmit} className="flex items-center gap-2">
-        <input
-          type="text"
-          value={draft}
-          onChange={(e) => onDraftChange(e.target.value)}
-          placeholder="Add a comment..."
-          aria-label="Add a comment"
+      <form
+        onSubmit={onSubmit}
+        className={
+          isEmbedded
+            ? "flex items-center gap-2.5 border-t border-white/[0.08] bg-[#0a1a12]/90 px-4 py-2.5"
+            : "flex items-center gap-2.5 border-t border-interlink-border/60 bg-interlink-surface px-4 py-2.5"
+        }
+      >
+        <UserAvatar
+          src={currentUserAvatar}
+          firstName={currentUserFirstName || "U"}
+          lastName={currentUserLastName || ""}
+          size="xs"
           className={
             isEmbedded
-              ? "w-full min-w-0 rounded-full bg-[#163425] px-3.5 py-2 text-base text-white placeholder:text-emerald-100/50 focus:outline-none focus:ring-2 focus:ring-emerald-400/50 sm:text-xs"
-              : "w-full min-w-0 rounded-full border border-interlink-border bg-interlink-surface px-3.5 py-2 text-base text-interlink-ink placeholder:text-interlink-muted focus:border-interlink-forest focus:outline-none sm:text-xs"
+              ? "shrink-0 ring-1 ring-white/15"
+              : "shrink-0 ring-1 ring-interlink-border/70"
           }
         />
-        <button
-          type="submit"
-          disabled={!draft.trim()}
-          aria-label="Send comment"
-          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-interlink-forest text-white transition-opacity disabled:opacity-40"
+        <div
+          className={
+            isEmbedded
+              ? "flex min-w-0 flex-1 items-center rounded-full bg-[#163425] px-3.5 py-1.5 ring-1 ring-white/10 focus-within:ring-2 focus-within:ring-emerald-400/50"
+              : "flex min-w-0 flex-1 items-center rounded-full border border-interlink-border bg-interlink-app-bg px-3.5 py-1.5 focus-within:border-interlink-forest"
+          }
         >
-          <Send className="h-3.5 w-3.5" />
-        </button>
+          <input
+            ref={composerInputRef}
+            type="text"
+            value={draft}
+            onChange={(e) => onDraftChange(e.target.value)}
+            placeholder="Add a comment..."
+            aria-label="Add a comment"
+            className={
+              isEmbedded
+                ? "min-w-0 flex-1 bg-transparent text-base text-white placeholder:text-emerald-100/45 focus:outline-none sm:text-xs"
+                : "min-w-0 flex-1 bg-transparent text-base text-interlink-ink placeholder:text-interlink-muted focus:outline-none sm:text-xs"
+            }
+          />
+          <button
+            type="submit"
+            disabled={!draft.trim()}
+            aria-label="Send comment"
+            className={
+              isEmbedded
+                ? "ml-2 shrink-0 text-xs font-semibold text-emerald-400 transition-opacity hover:text-emerald-300 disabled:opacity-35"
+                : "ml-2 shrink-0 text-xs font-semibold text-interlink-forest transition-opacity hover:opacity-80 disabled:opacity-35"
+            }
+          >
+            Post
+          </button>
+        </div>
       </form>
     </div>
   );

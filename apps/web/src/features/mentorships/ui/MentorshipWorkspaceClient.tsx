@@ -22,6 +22,7 @@ import { MediaDropzone } from "@/components/ui/media/MediaDropzone";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
 import { ConversationChatPanel } from "@/features/messaging/ui/ConversationChatPanel";
+import { useRealtimeSubscription } from "@/features/realtime/RealtimeProvider";
 
 interface Participant {
   id: string;
@@ -542,6 +543,14 @@ export function MentorshipWorkspaceClient({
 
   const router = useRouter();
   const [openingDm, setOpeningDm] = useState(false);
+
+  useRealtimeSubscription((event) => {
+    if (event.type !== "dm:message" || event.conversationId !== conversationId) return;
+    setMessages((prev) => {
+      if (prev.some((m) => m.id === event.message.id)) return prev;
+      return [...prev, event.message];
+    });
+  });
 
   async function handleOpenPrivateConversation() {
     if (conversationId) {

@@ -32,7 +32,7 @@ export const PWAContextSubNav = React.memo(function PWAContextSubNav({
   const isDiscoverContext =
     pathname === "/mentors" || pathname.startsWith("/mentors/") || pathname === "/saved";
   const isMentorsContext =
-    pathname === "/mentorships" || pathname === "/requests";
+    pathname === "/mentorships" || pathname === "/groups" || pathname === "/requests";
 
   if (!isDiscoverContext && !isMentorsContext) {
     return null;
@@ -74,7 +74,13 @@ export const PWAContextSubNav = React.memo(function PWAContextSubNav({
         icon: FolderKanban,
       },
       {
-        label: isMentor ? "Incoming Requests" : "Mentorship Requests",
+        label: "Groups",
+        href: "/groups",
+        active: pathname === "/groups",
+        icon: Users,
+      },
+      {
+        label: "Requests",
         href: "/requests",
         active: pathname === "/requests",
         icon: Inbox,
@@ -86,14 +92,14 @@ export const PWAContextSubNav = React.memo(function PWAContextSubNav({
 
   return (
     <div className={wrapperClassName}>
-      <div className="mb-4 flex items-center gap-1.5 rounded-full border border-interlink-border bg-interlink-surface p-1 shadow-subtle">
+      <div className="mb-4 flex items-center gap-1 rounded-full bg-interlink-surface p-1 shadow-subtle">
         {tabs.map((tab) => {
           const Icon = tab.icon;
           return (
             <Link
               key={tab.href}
               href={tab.href}
-              className={`flex flex-1 items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold transition-colors ${
+              className={`flex flex-1 items-center justify-center gap-1 rounded-full px-2 py-2 text-[11px] font-semibold transition-colors sm:gap-1.5 sm:px-3 sm:text-xs ${
                 tab.active
                   ? "bg-interlink-forest text-white shadow-sm"
                   : "text-interlink-muted hover:bg-interlink-app-bg hover:text-interlink-ink"

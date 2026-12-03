@@ -322,6 +322,7 @@ export function EventsPromotionsCarousel({
                       {new Date(event.eventDate).toLocaleDateString("en-US", {
                         month: "short",
                         day: "numeric",
+                        timeZone: "UTC",
                       })}
                     </span>
                   )}

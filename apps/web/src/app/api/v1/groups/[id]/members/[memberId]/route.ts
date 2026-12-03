@@ -3,7 +3,9 @@ import { getDb, mentorshipGroupMembers, mentorshipGroups } from "@interlink/data
 import { uuidSchema } from "@interlink/validation";
 import { apiError, ensureDatabaseConfigured, handleRouteError, ok } from "@/lib/api/http";
 import { getCurrentUser } from "@/lib/auth/session";
+import { getActiveGroupRecipientIds } from "@/features/groups/infrastructure/groupQueries";
 import { createNotification } from "@/lib/notifications/service";
+import { publishRealtimeEvent } from "@/lib/realtime/bus";
 
 export async function PATCH(
   _request: Request,
@@ -53,6 +55,13 @@ export async function PATCH(
       message: "Your mentor approved your request to join the group room.",
       relatedEntityId: group.id,
       actionUrl: `/groups/${group.id}`,
+    });
+
+    const recipientIds = await getActiveGroupRecipientIds(id, user.id);
+    void publishRealtimeEvent([group.mentorId, ...recipientIds, updated.userId], {
+      type: "group:updated",
+      groupId: id,
+      reason: "members",
     });
 
     return ok({ member: updated });
@@ -111,6 +120,13 @@ export async function DELETE(
     await db
       .delete(mentorshipGroupMembers)
       .where(eq(mentorshipGroupMembers.id, member.id));
+
+    const recipientIds = await getActiveGroupRecipientIds(id, user.id);
+    void publishRealtimeEvent([group.mentorId, ...recipientIds, member.userId], {
+      type: "group:updated",
+      groupId: id,
+      reason: "members",
+    });
 
     return ok({ removed: true });
   } catch (error) {

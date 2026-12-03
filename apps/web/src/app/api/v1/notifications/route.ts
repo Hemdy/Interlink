@@ -5,6 +5,7 @@ import { z } from "zod";
 import { apiError, ensureDatabaseConfigured, ok, parseBody } from "@/lib/api/http";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getUnreadNotificationCount } from "@/lib/notifications/unread";
+import { publishRealtimeEvent } from "@/lib/realtime/bus";
 
 const patchNotificationsSchema = z.object({
   notificationId: uuidSchema.optional(),
@@ -18,12 +19,18 @@ const deleteNotificationsSchema = z.object({
   notificationIds: z.array(uuidSchema).min(1).max(100).optional(),
 });
 
-export async function GET() {
+export async function GET(request: Request) {
   const dbGuard = ensureDatabaseConfigured();
   if (dbGuard) return dbGuard;
 
   const user = await getCurrentUser();
   if (!user) return apiError("Authentication required.", 401);
+
+  const url = new URL(request.url);
+  if (url.searchParams.get("summary") === "1") {
+    const unreadCount = await getUnreadNotificationCount(user.id);
+    return ok({ unreadCount });
+  }
 
   const rows = await getDb()
     .select()
@@ -55,6 +62,7 @@ export async function PATCH(request: Request) {
       .set({ isRead: true })
       .where(eq(notifications.userId, user.id));
     const unreadCount = await getUnreadNotificationCount(user.id);
+    void publishRealtimeEvent([user.id], { type: "notifications:sync", unreadCount });
     return ok({ updated: true, unreadCount });
   }
 
@@ -64,6 +72,7 @@ export async function PATCH(request: Request) {
       .set({ isRead: targetIsRead })
       .where(and(eq(notifications.userId, user.id), inArray(notifications.id, notificationIds)));
     const unreadCount = await getUnreadNotificationCount(user.id);
+    void publishRealtimeEvent([user.id], { type: "notifications:sync", unreadCount });
     return ok({ updated: true, unreadCount });
   }
 
@@ -73,6 +82,7 @@ export async function PATCH(request: Request) {
       .set({ isRead: targetIsRead })
       .where(and(eq(notifications.id, notificationId), eq(notifications.userId, user.id)));
     const unreadCount = await getUnreadNotificationCount(user.id);
+    void publishRealtimeEvent([user.id], { type: "notifications:sync", unreadCount });
     return ok({ updated: true, unreadCount });
   }
 
@@ -97,6 +107,7 @@ export async function DELETE(request: Request) {
       .delete(notifications)
       .where(and(eq(notifications.userId, user.id), inArray(notifications.id, notificationIds)));
     const unreadCount = await getUnreadNotificationCount(user.id);
+    void publishRealtimeEvent([user.id], { type: "notifications:sync", unreadCount });
     return ok({ deleted: true, unreadCount });
   }
 
@@ -105,6 +116,7 @@ export async function DELETE(request: Request) {
       .delete(notifications)
       .where(and(eq(notifications.id, notificationId), eq(notifications.userId, user.id)));
     const unreadCount = await getUnreadNotificationCount(user.id);
+    void publishRealtimeEvent([user.id], { type: "notifications:sync", unreadCount });
     return ok({ deleted: true, unreadCount });
   }
 

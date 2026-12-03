@@ -9,6 +9,7 @@ import {
   serializeDirectCall,
 } from "@/features/messaging/infrastructure/conversationQueries";
 import { createNotification } from "@/lib/notifications/service";
+import { publishRealtimeEvent } from "@/lib/realtime/bus";
 
 export const dynamic = "force-dynamic";
 
@@ -82,6 +83,15 @@ export async function PATCH(
     const now = new Date();
     const callType = call.callType === "video" ? "video" : "audio";
     const kindLabel = callType === "video" ? "video call" : "voice call";
+    const emitCallUpdate = (row: typeof directCalls.$inferSelect | undefined) => {
+      if (!row) return null;
+      const serialized = serializeDirectCall(row);
+      void publishRealtimeEvent([call.callerId, call.calleeId], {
+        type: "call:updated",
+        call: serialized,
+      });
+      return serialized;
+    };
 
     if (action === "offer") {
       if (!isCaller) return apiError("Only caller may set offer SDP.", 403);
@@ -91,7 +101,7 @@ export async function PATCH(
         .set({ offerSdp: sdp, updatedAt: now })
         .where(eq(directCalls.id, callId))
         .returning();
-      return ok({ call: updated ? serializeDirectCall(updated) : null });
+      return ok({ call: emitCallUpdate(updated) });
     }
 
     if (action === "answer") {
@@ -109,7 +119,7 @@ export async function PATCH(
         })
         .where(eq(directCalls.id, callId))
         .returning();
-      return ok({ call: updated ? serializeDirectCall(updated) : null });
+      return ok({ call: emitCallUpdate(updated) });
     }
 
     if (action === "candidate") {
@@ -129,7 +139,7 @@ export async function PATCH(
         })
         .where(eq(directCalls.id, callId))
         .returning();
-      return ok({ call: updated ? serializeDirectCall(updated) : null });
+      return ok({ call: emitCallUpdate(updated) });
     }
 
     if (action === "decline") {
@@ -155,6 +165,7 @@ export async function PATCH(
         callType,
         status: "declined",
         durationSeconds: null,
+        recipientIds: [call.callerId, call.calleeId],
       });
 
       const [calleeUser] = await db
@@ -175,7 +186,7 @@ export async function PATCH(
         actionUrl: `/messages?chat=${call.conversationId}`,
       });
 
-      return ok({ call: updated ? serializeDirectCall(updated) : null });
+      return ok({ call: emitCallUpdate(updated) });
     }
 
     if (action === "cancel") {
@@ -201,6 +212,7 @@ export async function PATCH(
         callType,
         status: "missed",
         durationSeconds: null,
+        recipientIds: [call.callerId, call.calleeId],
       });
 
       const callerName = `${user.firstName} ${user.lastName}`.trim();
@@ -213,7 +225,7 @@ export async function PATCH(
         actionUrl: `/messages?chat=${call.conversationId}`,
       });
 
-      return ok({ call: updated ? serializeDirectCall(updated) : null });
+      return ok({ call: emitCallUpdate(updated) });
     }
 
     // action === "end"
@@ -245,6 +257,7 @@ export async function PATCH(
       callType,
       status: nextStatus,
       durationSeconds,
+      recipientIds: [call.callerId, call.calleeId],
     });
 
     if (nextStatus === "cancelled") {
@@ -259,7 +272,7 @@ export async function PATCH(
       });
     }
 
-    return ok({ call: updated ? serializeDirectCall(updated) : null });
+    return ok({ call: emitCallUpdate(updated) });
   } catch (error) {
     return handleRouteError("calls/[callId]/PATCH", error);
   }

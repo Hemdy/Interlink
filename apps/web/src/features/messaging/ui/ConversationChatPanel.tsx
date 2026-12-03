@@ -66,6 +66,7 @@ export function ConversationChatPanel({
   onSendMessage,
   sending = false,
   loadingMessages = false,
+  enableDirectCalls = true,
   onBack,
   alwaysShowBack = false,
   showWorkspaceLink = false,
@@ -85,6 +86,7 @@ export function ConversationChatPanel({
   ) => Promise<boolean>;
   sending?: boolean;
   loadingMessages?: boolean;
+  enableDirectCalls?: boolean;
   onBack?: () => void;
   alwaysShowBack?: boolean;
   showWorkspaceLink?: boolean;
@@ -144,9 +146,27 @@ export function ConversationChatPanel({
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
-    ta.style.height = "auto";
-    ta.style.height = `${Math.min(ta.scrollHeight, 112)}px`;
-  }, [messageText]);
+
+    const syncHeight = () => {
+      ta.style.height = "auto";
+      if (ta.scrollHeight > 0) {
+        ta.style.height = `${Math.max(42, Math.min(ta.scrollHeight, 120))}px`;
+      } else {
+        ta.style.height = "";
+      }
+    };
+
+    syncHeight();
+
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(() => {
+        syncHeight();
+      });
+      observer.observe(ta);
+      return () => observer.disconnect();
+    }
+    return undefined;
+  }, [messageText, conversationId]);
 
   async function submitCurrentMessage() {
     const cleanedAttachment = attachmentUrl.trim() || null;
@@ -449,10 +469,11 @@ export function ConversationChatPanel({
             </div>
 
             <div className="flex shrink-0 items-center gap-1.5">
-              {directCall && conversationId && !isTerminated && (
+              {enableDirectCalls && directCall && conversationId && (
                 <>
                   <button
                     type="button"
+                    disabled={isTerminated}
                     onClick={() =>
                       void directCall.startCall({
                         conversationId,
@@ -461,13 +482,14 @@ export function ConversationChatPanel({
                       })
                     }
                     aria-label={`Voice call ${partnerFullName}`}
-                    title="Voice call"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-interlink-ink/[0.06] text-interlink-ink transition-colors hover:bg-interlink-forest/15 hover:text-interlink-forest dark:bg-white/[0.08] dark:text-white/90 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300"
+                    title={isTerminated ? "Unavailable for terminated mentorships" : "Start voice call"}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-interlink-ink/[0.07] text-interlink-ink transition-colors hover:bg-interlink-forest/15 hover:text-interlink-forest disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white/[0.10] dark:text-white dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300"
                   >
                     <Phone className="h-4 w-4" aria-hidden="true" />
                   </button>
                   <button
                     type="button"
+                    disabled={isTerminated}
                     onClick={() =>
                       void directCall.startCall({
                         conversationId,
@@ -476,8 +498,8 @@ export function ConversationChatPanel({
                       })
                     }
                     aria-label={`Video call ${partnerFullName}`}
-                    title="Video call"
-                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-interlink-ink/[0.06] text-interlink-ink transition-colors hover:bg-interlink-forest/15 hover:text-interlink-forest dark:bg-white/[0.08] dark:text-white/90 dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300"
+                    title={isTerminated ? "Unavailable for terminated mentorships" : "Start video call"}
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-full bg-interlink-ink/[0.07] text-interlink-ink transition-colors hover:bg-interlink-forest/15 hover:text-interlink-forest disabled:cursor-not-allowed disabled:opacity-40 dark:bg-white/[0.10] dark:text-white dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300"
                   >
                     <Video className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -522,6 +544,38 @@ export function ConversationChatPanel({
             <p className="mt-1 max-w-sm text-xs text-interlink-muted dark:text-white/50">
               Coordinate sessions, share milestone progress, and exchange helpful resources.
             </p>
+            {enableDirectCalls && directCall && conversationId && !isTerminated && (
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void directCall.startCall({
+                      conversationId,
+                      partner,
+                      callType: "audio",
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full bg-interlink-ink/[0.07] px-3.5 py-1.5 text-xs font-semibold text-interlink-ink transition-colors hover:bg-interlink-forest/15 hover:text-interlink-forest dark:bg-white/[0.10] dark:text-white dark:hover:bg-emerald-500/20 dark:hover:text-emerald-300"
+                >
+                  <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                  Voice Call
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    void directCall.startCall({
+                      conversationId,
+                      partner,
+                      callType: "video",
+                    })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-full bg-interlink-forest/15 px-3.5 py-1.5 text-xs font-semibold text-interlink-forest transition-colors hover:bg-interlink-forest hover:text-white dark:bg-emerald-500/20 dark:text-emerald-200 dark:hover:bg-emerald-500/30"
+                >
+                  <Video className="h-3.5 w-3.5" aria-hidden="true" />
+                  Video Call
+                </button>
+              </div>
+            )}
           </div>
         ) : (
           messages.map((msg) => {
@@ -723,10 +777,15 @@ export function ConversationChatPanel({
       </div>
 
       {/* Floating Glass Multi-Row Composer (Anchored cleanly at bottom) */}
-      <div className="relative z-10 shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1 sm:px-5 sm:pb-4">
+      <div className="relative z-20 shrink-0 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-1.5 sm:px-5 sm:pb-4">
         <form
           onSubmit={handleFormSubmit}
-          className="rounded-[20px] bg-interlink-surface/95 p-3 shadow-[0_8px_28px_rgba(32,43,60,0.08)] backdrop-blur-xl dark:bg-[#19241f]/95 dark:shadow-[0_12px_36px_rgba(0,0,0,0.42)] sm:p-3.5"
+          onClick={(e) => {
+            const target = e.target as HTMLElement | null;
+            if (target?.closest("button, a, input, textarea, [role='button']")) return;
+            textareaRef.current?.focus();
+          }}
+          className="cursor-text rounded-[22px] border border-interlink-border/60 bg-interlink-surface/95 p-3 shadow-[0_8px_28px_rgba(32,43,60,0.08)] backdrop-blur-xl transition-shadow focus-within:ring-2 focus-within:ring-interlink-forest/35 dark:border-white/[0.08] dark:bg-[#19241f]/95 dark:shadow-[0_12px_36px_rgba(0,0,0,0.42)] dark:focus-within:ring-emerald-400/35 sm:p-3.5"
         >
           {replyToMessage && (
             <div
@@ -797,10 +856,12 @@ export function ConversationChatPanel({
             placeholder={
               isTerminated
                 ? "Messaging is closed for terminated mentorships."
-                : `Write a message to ${partner?.firstName ?? "your partner"}...`
+                : !conversationId
+                  ? "Connecting conversation..."
+                  : `Write a message to ${partner?.firstName ?? "your partner"}...`
             }
             aria-label="Message text"
-            className="max-h-28 w-full resize-none bg-transparent text-[16px] leading-relaxed text-interlink-ink placeholder:text-interlink-muted focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:text-white dark:placeholder:text-white/40 sm:text-sm"
+            className="block max-h-[120px] min-h-[42px] w-full resize-none bg-transparent py-1.5 text-[16px] leading-relaxed text-interlink-ink placeholder:text-interlink-muted/80 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:text-white dark:placeholder:text-white/50 sm:text-sm"
           />
 
           <div className="mt-2.5 flex items-center justify-between gap-2">

@@ -9,6 +9,7 @@ import { EmptyState } from "@/components/ui/Feedback";
 import { useToast } from "@/components/ui/ToastProvider";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { useDirectCall } from "@/features/calling/DirectCallProvider";
+import { useRealtimeSubscription } from "@/features/realtime/RealtimeProvider";
 import {
   ConversationChatPanel,
   type ChatMessageItem,
@@ -69,6 +70,25 @@ export function MessagesHubClient({
     () => threads.find((t) => t.conversationId === selectedId) ?? threads[0] ?? null,
     [selectedId, threads],
   );
+
+  // Real-time incoming 1-on-1 DM messages and call summaries via SSE
+  useRealtimeSubscription((event) => {
+    if (event.type !== "dm:message") return;
+    const { conversationId: convId, message } = event;
+    setMessagesByConv((prev) => {
+      const existing = prev[convId];
+      if (!existing) return prev;
+      if (existing.some((m) => m.id === message.id)) return prev;
+      return { ...prev, [convId]: [...existing, message] };
+    });
+    setThreads((prev) =>
+      prev.map((t) =>
+        t.conversationId === convId
+          ? { ...t, lastMessage: message, updatedAt: message.createdAt }
+          : t,
+      ),
+    );
+  });
 
   useEffect(() => {
     if (!callEndedVersion || !activeThread?.conversationId) return;
@@ -248,7 +268,7 @@ export function MessagesHubClient({
   }
 
   return (
-    <div className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden bg-[#f6f8f7] text-interlink-ink dark:bg-[#0f1613] dark:text-white lg:grid lg:h-[100dvh] lg:grid-cols-12">
+    <div className="relative flex h-[100dvh] min-h-0 w-full flex-1 flex-col overflow-hidden bg-[#f6f8f7] text-interlink-ink dark:bg-[#0f1613] dark:text-white lg:grid lg:grid-cols-12">
       {/* Theme-Adaptive Subtle Mentee-Aligned Dark Green Radial Canvas */}
       <div
         aria-hidden="true"

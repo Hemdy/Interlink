@@ -1,4 +1,4 @@
-import { neon } from "@neondatabase/serverless";
+import { Client, neon } from "@neondatabase/serverless";
 import { databaseUrlSchema } from "@interlink/validation";
 import { drizzle } from "drizzle-orm/neon-http";
 import * as schema from "./schema";
@@ -56,3 +56,10 @@ export function getDb() {
 }
 
 export type Database = ReturnType<typeof getDb>;
+
+export function createRealtimePgClient() {
+  const candidate =
+    normalizeEnvUrl(process.env.DATABASE_URL_UNPOOLED) ?? resolveDatabaseUrl();
+  if (!candidate) return null;
+  return new Client(candidate);
+}

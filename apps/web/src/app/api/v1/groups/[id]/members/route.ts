@@ -3,7 +3,9 @@ import { getDb, mentorshipGroupMembers, mentorshipGroups } from "@interlink/data
 import { uuidSchema } from "@interlink/validation";
 import { apiError, ensureDatabaseConfigured, handleRouteError, ok } from "@/lib/api/http";
 import { getCurrentUser } from "@/lib/auth/session";
+import { getActiveGroupRecipientIds } from "@/features/groups/infrastructure/groupQueries";
 import { createNotification } from "@/lib/notifications/service";
+import { publishRealtimeEvent } from "@/lib/realtime/bus";
 
 export async function POST(
   _request: Request,
@@ -87,6 +89,13 @@ export async function POST(
           : "A new mentee joined your mentorship group.",
       relatedEntityId: group.id,
       actionUrl: `/groups/${group.id}`,
+    });
+
+    const recipientIds = await getActiveGroupRecipientIds(id, user.id);
+    void publishRealtimeEvent([group.mentorId, ...recipientIds, user.id], {
+      type: "group:updated",
+      groupId: id,
+      reason: "members",
     });
 
     return ok({ status: nextStatus, groupId: id });

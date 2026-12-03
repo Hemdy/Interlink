@@ -29,6 +29,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { ConversationChatPanel, type ChatMessageItem } from "@/features/messaging/ui/ConversationChatPanel";
+import { useRealtimeSubscription } from "@/features/realtime/RealtimeProvider";
 import type {
   GroupMemberDetail,
   GroupMessageDetail,
@@ -86,30 +87,30 @@ export function GroupRoomClient({
     ]),
   );
 
-  // Periodic room sync every 10s while user is an active member
+  // Real-time event-driven group messages & room updates via SSE (zero periodic polling)
+  useRealtimeSubscription((event) => {
+    if (!isActiveMember) return;
+    if (event.type === "group:message" && event.groupId === group.id) {
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === event.message.id)) return prev;
+        return [...prev, event.message];
+      });
+      return;
+    }
+    if (event.type === "group:updated" && event.groupId === group.id) {
+      void refreshRoom();
+    }
+  });
+
   useEffect(() => {
     if (!isActiveMember) return;
-    const timer = window.setInterval(async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const res = await fetch(`/api/v1/groups/${group.id}`, { cache: "no-store" });
-        const json = (await res.json()) as {
-          data?: {
-            group: MentorshipGroupSummary;
-            members: GroupMemberDetail[];
-            messages: GroupMessageDetail[];
-          };
-        };
-        if (res.ok && json.data) {
-          setGroup(json.data.group);
-          setMembers(json.data.members);
-          setMessages(json.data.messages);
-        }
-      } catch {
-        // Silent background refresh
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refreshRoom();
       }
-    }, 10000);
-    return () => window.clearInterval(timer);
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => document.removeEventListener("visibilitychange", handleVisibility);
   }, [group.id, isActiveMember]);
 
   async function refreshRoom() {
@@ -299,7 +300,7 @@ export function GroupRoomClient({
     if (res.ok) {
       if (isSelf) {
         pushToast({ kind: "info", title: `Left ${group.name}` });
-        router.push("/mentorships");
+        router.push("/groups");
         return;
       }
       await refreshRoom();
@@ -333,7 +334,7 @@ export function GroupRoomClient({
     return (
       <div className="mx-auto max-w-xl space-y-5 py-6">
         <Link
-          href="/mentorships"
+          href="/groups"
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-interlink-forest hover:underline"
         >
           <ArrowLeft className="h-3.5 w-3.5" /> Back to Groups
@@ -374,8 +375,8 @@ export function GroupRoomClient({
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-interlink-surface p-3.5 shadow-subtle sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
           <Link
-            href="/mentorships"
-            aria-label="Back to mentorships & groups"
+            href="/groups"
+            aria-label="Back to groups"
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-interlink-app-bg text-interlink-ink transition-colors hover:bg-interlink-forest/10 hover:text-interlink-forest"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden="true" />
@@ -511,6 +512,7 @@ export function GroupRoomClient({
           }}
           mentorshipId={group.id}
           mentorshipStatus="active"
+          enableDirectCalls={false}
           messages={chatMessages}
           onSendMessage={handleSendMessage}
           className="h-[calc(100dvh-230px)] min-h-[420px] lg:h-[calc(100vh-14rem)]"

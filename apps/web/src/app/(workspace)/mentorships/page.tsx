@@ -2,7 +2,6 @@ import { redirect } from "next/navigation";
 import { desc, eq, inArray, or } from "drizzle-orm";
 import { getDb, isDatabaseConfigured, mentorships, users } from "@interlink/database";
 import { EmptyState } from "@/components/ui/Feedback";
-import { listMentorshipGroupsForUser } from "@/features/groups/infrastructure/groupQueries";
 import { MentorshipsAndGroupsClient } from "@/features/groups/ui/MentorshipsAndGroupsClient";
 import { getCurrentUser } from "@/lib/auth/session";
 
@@ -20,17 +19,11 @@ export default async function MentorshipsListPage() {
     );
   }
 
-  const [rows, groupsData] = await Promise.all([
-    db
-      .select()
-      .from(mentorships)
-      .where(or(eq(mentorships.mentorId, user.id), eq(mentorships.menteeId, user.id)))
-      .orderBy(desc(mentorships.lastActivityAt)),
-    listMentorshipGroupsForUser(user.id).catch(() => ({
-      myGroups: [],
-      discoverableGroups: [],
-    })),
-  ]);
+  const rows = await db
+    .select()
+    .from(mentorships)
+    .where(or(eq(mentorships.mentorId, user.id), eq(mentorships.menteeId, user.id)))
+    .orderBy(desc(mentorships.lastActivityAt));
 
   const userIds = Array.from(new Set(rows.flatMap((r) => [r.mentorId, r.menteeId])));
   const relatedUsers =
@@ -67,8 +60,9 @@ export default async function MentorshipsListPage() {
     <MentorshipsAndGroupsClient
       isMentor={isMentor}
       mentorshipsList={mentorshipCards}
-      initialMyGroups={groupsData.myGroups}
-      initialDiscoverableGroups={groupsData.discoverableGroups}
+      initialMyGroups={[]}
+      initialDiscoverableGroups={[]}
+      section="mentorships"
     />
   );
 }

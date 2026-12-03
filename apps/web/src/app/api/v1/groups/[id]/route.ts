@@ -10,6 +10,7 @@ import {
   getMentorshipGroupDetail,
 } from "@/features/groups/infrastructure/groupQueries";
 import { createNotification } from "@/lib/notifications/service";
+import { publishRealtimeEvent } from "@/lib/realtime/bus";
 
 export async function GET(
   _request: Request,
@@ -124,6 +125,18 @@ export async function PATCH(
           }),
         ),
       );
+      void publishRealtimeEvent([...recipientIds, user.id], {
+        type: "group:updated",
+        groupId: id,
+        reason: "call",
+      });
+    } else {
+      const recipientIds = await getActiveGroupRecipientIds(id, user.id);
+      void publishRealtimeEvent([...recipientIds, user.id], {
+        type: "group:updated",
+        groupId: id,
+        reason: d.callAction === "end" ? "call" : "settings",
+      });
     }
 
     return ok({ group: updated });
