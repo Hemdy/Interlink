@@ -39,67 +39,79 @@ const PLAN_ORDER: Record<MembershipTier, number> = {
   organisation: 3,
 };
 
+function defaultPlanRecords(): PlanRecord[] {
+  return DEFAULT_SUBSCRIPTION_PLANS.map((p) => ({
+    ...p,
+    id: p.slug,
+    stripeMonthlyPriceId: null,
+    stripeAnnualPriceId: null,
+    paystackMonthlyPlanCode: null,
+    paystackAnnualPlanCode: null,
+    updatedAt: new Date(0).toISOString(),
+  }));
+}
+
 export async function listSubscriptionPlans(): Promise<PlanRecord[]> {
   if (!isDatabaseConfigured()) {
-    return DEFAULT_SUBSCRIPTION_PLANS.map((p) => ({
-      ...p,
-      id: p.slug,
-      stripeMonthlyPriceId: null,
-      stripeAnnualPriceId: null,
-      paystackMonthlyPlanCode: null,
-      paystackAnnualPlanCode: null,
-      updatedAt: new Date(0).toISOString(),
-    }));
+    return defaultPlanRecords();
   }
 
-  const db = getDb();
-  let rows = await db.select().from(subscriptionPlans);
+  try {
+    const db = getDb();
+    let rows = await db.select().from(subscriptionPlans);
 
-  if (rows.length === 0) {
-    await db
-      .insert(subscriptionPlans)
-      .values(
-        DEFAULT_SUBSCRIPTION_PLANS.map((plan) => ({
-          slug: plan.slug,
-          name: plan.name,
-          tagline: plan.tagline,
-          description: plan.description,
-          monthlyPriceCents: plan.monthlyPriceCents,
-          annualPriceCents: plan.annualPriceCents,
-          currency: plan.currency,
-          commissionBps: plan.commissionBps,
-          isCustomPricing: plan.isCustomPricing,
-          isActive: plan.isActive,
-          featuresJson: plan.features,
-          entitlementKeys: plan.entitlementKeys,
-        })),
-      )
-      .onConflictDoNothing();
-    rows = await db.select().from(subscriptionPlans);
+    if (rows.length === 0) {
+      await db
+        .insert(subscriptionPlans)
+        .values(
+          DEFAULT_SUBSCRIPTION_PLANS.map((plan) => ({
+            slug: plan.slug,
+            name: plan.name,
+            tagline: plan.tagline,
+            description: plan.description,
+            monthlyPriceCents: plan.monthlyPriceCents,
+            annualPriceCents: plan.annualPriceCents,
+            currency: plan.currency,
+            commissionBps: plan.commissionBps,
+            isCustomPricing: plan.isCustomPricing,
+            isActive: plan.isActive,
+            featuresJson: plan.features,
+            entitlementKeys: plan.entitlementKeys,
+          })),
+        )
+        .onConflictDoNothing();
+      rows = await db.select().from(subscriptionPlans);
+    }
+
+    return rows
+      .map((r) => ({
+        id: r.id,
+        slug: r.slug,
+        name: r.name,
+        tagline: r.tagline,
+        description: r.description,
+        monthlyPriceCents: r.monthlyPriceCents,
+        annualPriceCents: r.annualPriceCents,
+        currency: r.currency,
+        commissionBps: r.commissionBps,
+        isCustomPricing: r.isCustomPricing,
+        isActive: r.isActive,
+        features: r.featuresJson,
+        entitlementKeys: r.entitlementKeys as FeatureEntitlementKey[],
+        stripeMonthlyPriceId: r.stripeMonthlyPriceId,
+        stripeAnnualPriceId: r.stripeAnnualPriceId,
+        paystackMonthlyPlanCode: r.paystackMonthlyPlanCode,
+        paystackAnnualPlanCode: r.paystackAnnualPlanCode,
+        updatedAt: r.updatedAt.toISOString(),
+      }))
+      .sort((a, b) => (PLAN_ORDER[a.slug] ?? 99) - (PLAN_ORDER[b.slug] ?? 99));
+  } catch (err) {
+    console.warn(
+      "listSubscriptionPlans falling back to default plans:",
+      err instanceof Error ? err.message : "unknown error",
+    );
+    return defaultPlanRecords();
   }
-
-  return rows
-    .map((r) => ({
-      id: r.id,
-      slug: r.slug,
-      name: r.name,
-      tagline: r.tagline,
-      description: r.description,
-      monthlyPriceCents: r.monthlyPriceCents,
-      annualPriceCents: r.annualPriceCents,
-      currency: r.currency,
-      commissionBps: r.commissionBps,
-      isCustomPricing: r.isCustomPricing,
-      isActive: r.isActive,
-      features: r.featuresJson,
-      entitlementKeys: r.entitlementKeys as FeatureEntitlementKey[],
-      stripeMonthlyPriceId: r.stripeMonthlyPriceId,
-      stripeAnnualPriceId: r.stripeAnnualPriceId,
-      paystackMonthlyPlanCode: r.paystackMonthlyPlanCode,
-      paystackAnnualPlanCode: r.paystackAnnualPlanCode,
-      updatedAt: r.updatedAt.toISOString(),
-    }))
-    .sort((a, b) => (PLAN_ORDER[a.slug] ?? 99) - (PLAN_ORDER[b.slug] ?? 99));
 }
 
 export async function getPlanBySlug(slug: MembershipTier): Promise<PlanRecord | null> {
@@ -127,35 +139,41 @@ export function isSubscriptionGrantingPaidAccess(params: {
   return false;
 }
 
+function defaultFreeEntitlements(userId: string): ResolvedUserEntitlements {
+  const defaultFree = DEFAULT_SUBSCRIPTION_PLANS[0]!;
+  return {
+    userId,
+    roles: ["mentee"],
+    canActAsMentor: false,
+    canActAsMentee: true,
+    effectivePlanSlug: "free",
+    effectivePlanName: defaultFree.name,
+    subscriptionStatus: "free",
+    billingInterval: null,
+    cancelAtPeriodEnd: false,
+    currentPeriodEnd: null,
+    trialEndsAt: null,
+    hasPaidAccess: false,
+    commissionBps: BASIC_COMMISSION_BPS,
+    mentorSharePercent: 85,
+    commissionPercent: 15,
+    organisation: null,
+    features: [...defaultFree.entitlementKeys],
+  };
+}
+
 export async function resolveUserEntitlements(
   userId: string,
 ): Promise<ResolvedUserEntitlements> {
   const defaultFree = DEFAULT_SUBSCRIPTION_PLANS[0]!;
   if (!isDatabaseConfigured()) {
-    return {
-      userId,
-      roles: ["mentee"],
-      canActAsMentor: false,
-      canActAsMentee: true,
-      effectivePlanSlug: "free",
-      effectivePlanName: defaultFree.name,
-      subscriptionStatus: "free",
-      billingInterval: null,
-      cancelAtPeriodEnd: false,
-      currentPeriodEnd: null,
-      trialEndsAt: null,
-      hasPaidAccess: false,
-      commissionBps: BASIC_COMMISSION_BPS,
-      mentorSharePercent: 85,
-      commissionPercent: 15,
-      organisation: null,
-      features: [...defaultFree.entitlementKeys],
-    };
+    return defaultFreeEntitlements(userId);
   }
 
-  const db = getDb();
-  const [roleRows, mentorProfileRows, menteeProfileRows, subRows, orgMembershipRows, plans] =
-    await Promise.all([
+  try {
+    const db = getDb();
+    const [roleRows, mentorProfileRows, menteeProfileRows, subRows, orgMembershipRows, plans] =
+      await Promise.all([
       db
         .select({ roleKey: userRoles.roleKey })
         .from(userRoles)
@@ -271,15 +289,22 @@ export async function resolveUserEntitlements(
     commissionBps,
     mentorSharePercent,
     commissionPercent,
-    organisation: activeOrg
-      ? {
-          id: activeOrg.orgId,
-          name: activeOrg.orgName,
-          role: activeOrg.memberRole,
-        }
-      : null,
-    features: Array.from(features),
-  };
+      organisation: activeOrg
+        ? {
+            id: activeOrg.orgId,
+            name: activeOrg.orgName,
+            role: activeOrg.memberRole,
+          }
+        : null,
+      features: Array.from(features),
+    };
+  } catch (err) {
+    console.warn(
+      "resolveUserEntitlements falling back to free tier:",
+      err instanceof Error ? err.message : "unknown error",
+    );
+    return defaultFreeEntitlements(userId);
+  }
 }
 
 export function hasEntitlement(

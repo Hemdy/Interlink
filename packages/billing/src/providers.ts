@@ -11,12 +11,25 @@ export class PaymentProviderError extends Error {
   }
 }
 
+export function resolvePaystackSecretKey(): string | undefined {
+  const candidates = [
+    process.env.PAYSTACK_SECRET_KEY,
+    process.env.PAYSTACK_TEST_SECRET_KEY,
+    process.env.PAYSTACK_Test_SECRET_KEY,
+  ];
+  for (const candidate of candidates) {
+    const trimmed = candidate?.trim();
+    if (trimmed) return trimmed;
+  }
+  return undefined;
+}
+
 export function isStripeConfigured(): boolean {
   return Boolean(process.env.STRIPE_SECRET_KEY?.trim());
 }
 
 export function isPaystackConfigured(): boolean {
-  return Boolean(process.env.PAYSTACK_SECRET_KEY?.trim());
+  return Boolean(resolvePaystackSecretKey());
 }
 
 export function getConfiguredPaymentProviders(): {
@@ -326,7 +339,7 @@ async function paystackRequest<T>(
   path: string,
   options: { method?: "GET" | "POST"; body?: Record<string, unknown> } = {},
 ): Promise<T> {
-  const key = process.env.PAYSTACK_SECRET_KEY?.trim();
+  const key = resolvePaystackSecretKey();
   if (!key) {
     throw new PaymentProviderError(
       "Paystack secret key (PAYSTACK_SECRET_KEY) is not configured for live verified payments.",
@@ -466,7 +479,7 @@ export async function initiatePaystackTransfer(params: {
 export function verifyPaystackWebhookSignature(
   rawBody: string,
   signatureHeader: string | null,
-  secretKey = process.env.PAYSTACK_SECRET_KEY?.trim(),
+  secretKey = resolvePaystackSecretKey(),
 ): boolean {
   if (!signatureHeader || !secretKey) return false;
   const expected = createHmac("sha512", secretKey).update(rawBody).digest("hex");
