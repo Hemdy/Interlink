@@ -854,7 +854,7 @@ export function MembershipClient({
         title="Interlink for Organisations"
         maxWidthClass="max-w-md"
       >
-        <form onSubmit={submitOrgInquiry} className="space-y-4">
+        <form onSubmit={submitOrgInquiry} className="space-y-4 px-8 py-6">
           <p className="text-xs leading-relaxed text-interlink-muted">
             Tell us about your company, university, or accelerator programme. We configure private
             mentorship communities, structured cohorts, and administrative reporting.

@@ -21,7 +21,16 @@ import { Input, Select, Textarea } from "@/components/ui/Input";
 import { MediaDropzone } from "@/components/ui/media/MediaDropzone";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
-import { ConversationChatPanel } from "@/features/messaging/ui/ConversationChatPanel";
+import {
+  ConversationChatPanel,
+  type ChatMessageItem,
+} from "@/features/messaging/ui/ConversationChatPanel";
+import {
+  createTempMessageId,
+  markOptimisticMessageFailed,
+  reconcileConfirmedMessage,
+  reconcileRealtimeMessage,
+} from "@/features/messaging/ui/messageStateHelpers";
 import { useRealtimeSubscription } from "@/features/realtime/RealtimeProvider";
 
 interface Participant {
@@ -546,10 +555,7 @@ export function MentorshipWorkspaceClient({
 
   useRealtimeSubscription((event) => {
     if (event.type !== "dm:message" || event.conversationId !== conversationId) return;
-    setMessages((prev) => {
-      if (prev.some((m) => m.id === event.message.id)) return prev;
-      return [...prev, event.message];
-    });
+    setMessages((prev) => reconcileRealtimeMessage(prev, event.message, currentUserId));
   });
 
   async function handleOpenPrivateConversation() {
@@ -587,21 +593,27 @@ export function MentorshipWorkspaceClient({
     content: string,
     attachmentUrl?: string | null,
     replyToMessageId?: string | null,
+    replacingId?: string,
   ): Promise<boolean> {
     const trimmed = content.trim();
     if (!conversationId || !trimmed) return false;
 
-    const tempId = `temp-msg-${Date.now()}`;
-    const optimisticMsg: MessageItem = {
+    const tempId = createTempMessageId();
+    const optimisticMsg: ChatMessageItem = {
       id: tempId,
       senderId: currentUserId,
       replyToMessageId: replyToMessageId ?? null,
       content: trimmed,
       attachmentUrl: attachmentUrl ?? null,
       createdAt: new Date().toISOString(),
+      deliveryStatus: "sending",
     };
 
-    setMessages((prev) => [...prev, optimisticMsg]);
+    setMessages((prev) =>
+      replacingId
+        ? prev.map((m) => (m.id === replacingId ? optimisticMsg : m))
+        : [...prev, optimisticMsg],
+    );
 
     try {
       const res = await fetch(`/api/v1/conversations/${conversationId}/messages`, {
@@ -619,18 +631,22 @@ export function MentorshipWorkspaceClient({
       };
       if (res.ok && json.data?.message) {
         setMessages((prev) =>
-          prev.map((m) => (m.id === tempId ? json.data!.message : m)),
+          reconcileConfirmedMessage(prev, tempId, json.data!.message),
         );
         return true;
       }
-      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setMessages((prev) => markOptimisticMessageFailed(prev, tempId));
       pushToast({ kind: "error", title: json.error?.message ?? "Unable to send message" });
       return false;
     } catch {
-      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setMessages((prev) => markOptimisticMessageFailed(prev, tempId));
       pushToast({ kind: "error", title: "Network error sending message" });
       return false;
     }
+  }
+
+  function dismissFailedMessage(failedId: string) {
+    setMessages((prev) => prev.filter((m) => m.id !== failedId));
   }
 
   async function addResource(e: React.FormEvent) {
@@ -1221,6 +1237,15 @@ export function MentorshipWorkspaceClient({
           mentorshipStatus={relationshipStatus}
           messages={messages}
           onSendMessage={sendMessage}
+          onRetryMessage={(failedMsg) =>
+            sendMessage(
+              failedMsg.content,
+              failedMsg.attachmentUrl,
+              failedMsg.replyToMessageId ?? null,
+              failedMsg.id,
+            )
+          }
+          onDismissFailedMessage={dismissFailedMessage}
           onBack={() => setTab("overview")}
           alwaysShowBack
           className="h-[calc(100dvh-68px-48px-59px-env(safe-area-inset-bottom))] min-h-[380px] lg:h-[calc(100vh-11rem)] lg:max-h-[780px]"

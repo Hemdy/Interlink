@@ -538,6 +538,7 @@ export const updateDirectCallSchema = z.object({
   action: z.enum(["offer", "answer", "candidate", "decline", "cancel", "end"]),
   sdp: callSdpSchema.optional().nullable(),
   candidate: callCandidateSchema.optional().nullable(),
+  candidates: z.array(callCandidateSchema).max(60).optional().nullable(),
 });
 
 export const paymentProviderSchema = z.enum(["stripe", "paystack"]);

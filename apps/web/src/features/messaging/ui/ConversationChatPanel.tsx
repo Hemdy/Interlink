@@ -39,6 +39,7 @@ export interface ChatMessageItem {
   content: string;
   attachmentUrl: string | null;
   createdAt: string;
+  deliveryStatus?: "sending" | "sent" | "failed";
 }
 
 type AttachmentKind = "image" | "video" | "document";
@@ -64,6 +65,8 @@ export function ConversationChatPanel({
   mentorshipStatus,
   messages,
   onSendMessage,
+  onRetryMessage,
+  onDismissFailedMessage,
   sending = false,
   loadingMessages = false,
   enableDirectCalls = true,
@@ -84,6 +87,8 @@ export function ConversationChatPanel({
     attachmentUrl?: string | null,
     replyToMessageId?: string | null,
   ) => Promise<boolean>;
+  onRetryMessage?: (message: ChatMessageItem) => void;
+  onDismissFailedMessage?: (failedId: string) => void;
   sending?: boolean;
   loadingMessages?: boolean;
   enableDirectCalls?: boolean;
@@ -113,11 +118,9 @@ export function ConversationChatPanel({
   const touchStartRef = useRef<{ id: string; x: number; y: number } | null>(null);
 
   const isTerminated = mentorshipStatus === "terminated";
-  const hasOptimistic = messages.some((m) => m.id.startsWith("temp-msg-"));
   const canSend =
     Boolean(conversationId) &&
     !isTerminated &&
-    !sending &&
     (messageText.trim().length > 0 || attachmentUrl.trim().length > 0);
 
   const messagesById = useMemo(
@@ -172,13 +175,16 @@ export function ConversationChatPanel({
     const cleanedAttachment = attachmentUrl.trim() || null;
     const trimmed =
       messageText.trim() || (cleanedAttachment ? "Shared an attachment" : "");
-    if (!trimmed || !conversationId || isTerminated || sending) return;
+    if (!trimmed || !conversationId || isTerminated) return;
 
-    const prevText = messageText;
     const prevAttachment = attachmentUrl;
     const prevReplyTo = replyToMessage;
     const replyTargetId =
-      prevReplyTo && !prevReplyTo.id.startsWith("temp-msg-") ? prevReplyTo.id : null;
+      prevReplyTo &&
+      !prevReplyTo.id.startsWith("temp-msg-") &&
+      !prevReplyTo.id.startsWith("failed-msg-")
+        ? prevReplyTo.id
+        : null;
 
     setMessageText("");
     setAttachmentUrl("");
@@ -187,12 +193,18 @@ export function ConversationChatPanel({
     setReplyToMessage(null);
     setSelectedMessageId(null);
 
+    window.requestAnimationFrame(() => {
+      textareaRef.current?.focus();
+    });
+
     const ok = await onSendMessage(trimmed, cleanedAttachment, replyTargetId);
-    if (!ok) {
-      setMessageText(prevText);
-      setAttachmentUrl(prevAttachment);
-      setReplyToMessage(prevReplyTo);
-      if (prevAttachment) setShowAttachmentInput(true);
+    if (!ok && !onRetryMessage) {
+      setMessageText((curr) => (curr ? curr : trimmed));
+      if (prevAttachment) {
+        setAttachmentUrl(prevAttachment);
+        setShowAttachmentInput(true);
+      }
+      if (prevReplyTo) setReplyToMessage(prevReplyTo);
     }
   }
 
@@ -509,10 +521,10 @@ export function ConversationChatPanel({
               {showWorkspaceLink && (
                 <Link
                   href={`/mentorships/${mentorshipId}`}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-interlink-surface px-3 py-1.5 text-xs font-medium text-interlink-ink transition-colors hover:text-interlink-forest dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.14] dark:hover:text-white"
+                  className="inline-flex shrink-0 h-9 w-9 items-center gap-1.5 rounded-full bg-interlink-surface px-3 py-1.5 text-xs font-medium text-interlink-ink transition-colors hover:text-interlink-forest dark:bg-white/[0.06] dark:text-white/85 dark:hover:bg-white/[0.14] dark:hover:text-white"
                 >
-                  <span>Workspace</span>
-                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  {/* <span>Workspace</span> */}
+                  <ExternalLink className="h-4 w-4" aria-hidden="true" />
                 </Link>
               )}
             </div>
@@ -671,9 +683,45 @@ export function ConversationChatPanel({
                       </div>
                     )}
 
-                    <span className="mt-1 px-1 text-[10px] text-interlink-muted dark:text-white/40">
-                      {isTemp ? "Sending..." : formatDateTime(msg.createdAt)}
-                    </span>
+                    {msg.deliveryStatus === "failed" ? (
+                      <div className="mt-1 flex items-center gap-2 px-1 text-[10px] font-medium text-rose-600 dark:text-rose-400">
+                        <span>Not sent</span>
+                        {onRetryMessage && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onRetryMessage(msg);
+                            }}
+                            className="underline hover:text-rose-700 dark:hover:text-rose-300"
+                          >
+                            Retry
+                          </button>
+                        )}
+                        {onDismissFailedMessage && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onDismissFailedMessage(msg.id);
+                            }}
+                            className="text-interlink-muted hover:text-interlink-ink dark:text-white/50 dark:hover:text-white"
+                          >
+                            Dismiss
+                          </button>
+                        )}
+                      </div>
+                    ) : isTemp || msg.deliveryStatus === "sending" ? (
+                      <span className="mt-1 inline-flex items-center gap-1 px-1 text-[10px] text-interlink-muted dark:text-white/45">
+                        <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                        Sending...
+                      </span>
+                    ) : (
+                      <span className="mt-1 inline-flex items-center gap-1 px-1 text-[10px] text-interlink-muted dark:text-white/40">
+                        {formatDateTime(msg.createdAt)}
+                        <Check className="h-2.5 w-2.5 text-interlink-forest/80 dark:text-emerald-400/80" aria-hidden="true" />
+                      </span>
+                    )}
                   </div>
 
                   <UserAvatar
@@ -766,13 +814,6 @@ export function ConversationChatPanel({
               </div>
             );
           })
-        )}
-
-        {hasOptimistic && (
-          <div className="flex items-center gap-2.5 text-xs text-interlink-muted dark:text-white/60">
-            <Loader2 className="h-4 w-4 animate-spin text-interlink-forest dark:text-emerald-400" aria-hidden="true" />
-            <span>Delivering message...</span>
-          </div>
         )}
       </div>
 

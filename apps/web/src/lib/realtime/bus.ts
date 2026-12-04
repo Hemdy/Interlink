@@ -52,6 +52,9 @@ export type RealtimeEvent =
   | {
       type: "messages:unread";
       unreadCount?: number;
+    }
+  | {
+      type: "realtime:ready";
     };
 
 interface BusEnvelope {
@@ -66,6 +69,9 @@ const globalForRealtime = globalThis as unknown as {
   __interlinkRealtimeEmitter?: EventEmitter;
   __interlinkInstanceId?: string;
   __interlinkPgListenerStarted?: boolean;
+  __interlinkPgNotifyClient?: ReturnType<typeof createRealtimePgClient> | null;
+  __interlinkPgNotifyQueue?: Promise<void>;
+  __interlinkPgNotifyConnectPromise?: Promise<ReturnType<typeof createRealtimePgClient> | null> | null;
 };
 
 const INSTANCE_ID =
@@ -141,6 +147,78 @@ export function subscribeUserRealtime(
   };
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error("Realtime PG notify timeout"));
+    }, ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
+async function getPgNotifyClient() {
+  if (globalForRealtime.__interlinkPgNotifyClient) {
+    return globalForRealtime.__interlinkPgNotifyClient;
+  }
+  if (globalForRealtime.__interlinkPgNotifyConnectPromise) {
+    return globalForRealtime.__interlinkPgNotifyConnectPromise;
+  }
+  const client = createRealtimePgClient();
+  if (!client) return null;
+
+  const connectPromise = (async () => {
+    try {
+      client.on("error", () => {
+        if (globalForRealtime.__interlinkPgNotifyClient === client) {
+          globalForRealtime.__interlinkPgNotifyClient = null;
+        }
+      });
+      client.on("end", () => {
+        if (globalForRealtime.__interlinkPgNotifyClient === client) {
+          globalForRealtime.__interlinkPgNotifyClient = null;
+        }
+      });
+      await withTimeout(client.connect(), 2500);
+      globalForRealtime.__interlinkPgNotifyClient = client;
+      return client;
+    } catch {
+      await client.end().catch(() => undefined);
+      globalForRealtime.__interlinkPgNotifyClient = null;
+      return null;
+    } finally {
+      globalForRealtime.__interlinkPgNotifyConnectPromise = null;
+    }
+  })();
+
+  globalForRealtime.__interlinkPgNotifyConnectPromise = connectPromise;
+  return connectPromise;
+}
+
+function enqueuePgNotify(serialized: string): void {
+  const prev = globalForRealtime.__interlinkPgNotifyQueue ?? Promise.resolve();
+  globalForRealtime.__interlinkPgNotifyQueue = prev
+    .catch(() => undefined)
+    .then(async () => {
+      const client = await getPgNotifyClient();
+      if (!client) return;
+      try {
+        await withTimeout(client.query(`SELECT pg_notify($1, $2)`, [PG_CHANNEL, serialized]), 2000);
+      } catch {
+        globalForRealtime.__interlinkPgNotifyClient = null;
+        await client.end().catch(() => undefined);
+      }
+    });
+}
+
 export async function publishRealtimeEvent(
   targetUserIds: string[],
   event: RealtimeEvent,
@@ -157,18 +235,11 @@ export async function publishRealtimeEvent(
   // Deliver immediately to local SSE subscribers (<1ms, 0 DB queries)
   dispatchLocalEnvelope(envelope);
 
-  // Best-effort cross-process Postgres NOTIFY only if payload fits pg_notify 8KB limit
-  const serialized = JSON.stringify(envelope);
-  if (serialized.length <= 7500 && process.env.DATABASE_URL_UNPOOLED) {
-    const client = createRealtimePgClient();
-    if (!client) return;
-    try {
-      await client.connect();
-      await client.query(`SELECT pg_notify($1, $2)`, [PG_CHANNEL, serialized]);
-    } catch {
-      // Ignore if Postgres NOTIFY unavailable; local + SSE reconnect handles sync
-    } finally {
-      await client.end().catch(() => undefined);
+  // Best-effort cross-process Postgres NOTIFY without blocking the request path
+  if (process.env.DATABASE_URL_UNPOOLED) {
+    const serialized = JSON.stringify(envelope);
+    if (serialized.length <= 7500) {
+      enqueuePgNotify(serialized);
     }
   }
 }

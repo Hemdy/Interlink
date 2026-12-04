@@ -1,10 +1,10 @@
+import { after } from "next/server";
 import { eq, sql } from "drizzle-orm";
-import { directCalls, getDb, users } from "@interlink/database";
+import { directCalls, getDb } from "@interlink/database";
 import { updateDirectCallSchema, uuidSchema } from "@interlink/validation";
 import { apiError, ensureDatabaseConfigured, handleRouteError, ok, parseBody } from "@/lib/api/http";
 import { getCurrentUser } from "@/lib/auth/session";
 import {
-  expireStaleRingingCalls,
   recordCallSummaryMessage,
   serializeDirectCall,
 } from "@/features/messaging/infrastructure/conversationQueries";
@@ -28,8 +28,6 @@ export async function GET(
     if (!uuidSchema.safeParse(callId).success) return apiError("Invalid call ID.", 400);
 
     const db = getDb();
-    await expireStaleRingingCalls(db);
-
     const [call] = await db
       .select()
       .from(directCalls)
@@ -39,6 +37,18 @@ export async function GET(
     if (!call) return apiError("Call not found.", 404);
     if (call.callerId !== user.id && call.calleeId !== user.id) {
       return apiError("Forbidden.", 403);
+    }
+
+    if (
+      call.status === "ringing" &&
+      Date.now() - call.startedAt.getTime() > 45_000
+    ) {
+      const [missedRow] = await db
+        .update(directCalls)
+        .set({ status: "missed", endedAt: new Date(), updatedAt: new Date() })
+        .where(eq(directCalls.id, callId))
+        .returning();
+      return ok({ call: serializeDirectCall(missedRow ?? call) });
     }
 
     return ok({ call: serializeDirectCall(call) });
@@ -65,8 +75,6 @@ export async function PATCH(
     if (parsed.error) return parsed.error;
 
     const db = getDb();
-    await expireStaleRingingCalls(db);
-
     const [call] = await db
       .select()
       .from(directCalls)
@@ -79,7 +87,7 @@ export async function PATCH(
     const isCallee = call.calleeId === user.id;
     if (!isCaller && !isCallee) return apiError("Forbidden.", 403);
 
-    const { action, sdp, candidate } = parsed.data;
+    const { action, sdp, candidate, candidates } = parsed.data;
     const now = new Date();
     const callType = call.callType === "video" ? "video" : "audio";
     const kindLabel = callType === "video" ? "video call" : "voice call";
@@ -92,6 +100,20 @@ export async function PATCH(
       });
       return serialized;
     };
+
+    if (
+      action === "answer" &&
+      call.status === "ringing" &&
+      now.getTime() - call.startedAt.getTime() > 45_000
+    ) {
+      const [missedRow] = await db
+        .update(directCalls)
+        .set({ status: "missed", endedAt: now, updatedAt: now })
+        .where(eq(directCalls.id, callId))
+        .returning();
+      emitCallUpdate(missedRow);
+      return apiError("Call is no longer ringing.", 409);
+    }
 
     if (action === "offer") {
       if (!isCaller) return apiError("Only caller may set offer SDP.", 403);
@@ -123,17 +145,23 @@ export async function PATCH(
     }
 
     if (action === "candidate") {
-      if (!candidate) return apiError("ICE candidate payload required.", 400);
-      const serializedCandidate = JSON.stringify([candidate]);
+      const candidateBatch = [
+        ...(candidates ?? []),
+        ...(candidate ? [candidate] : []),
+      ];
+      if (candidateBatch.length === 0) {
+        return apiError("ICE candidate payload required.", 400);
+      }
+      const serializedCandidates = JSON.stringify(candidateBatch);
       const [updated] = await db
         .update(directCalls)
         .set({
           ...(isCaller
             ? {
-                callerCandidates: sql`${directCalls.callerCandidates} || ${serializedCandidate}::jsonb`,
+                callerCandidates: sql`${directCalls.callerCandidates} || ${serializedCandidates}::jsonb`,
               }
             : {
-                calleeCandidates: sql`${directCalls.calleeCandidates} || ${serializedCandidate}::jsonb`,
+                calleeCandidates: sql`${directCalls.calleeCandidates} || ${serializedCandidates}::jsonb`,
               }),
           updatedAt: now,
         })
@@ -158,35 +186,32 @@ export async function PATCH(
         .where(eq(directCalls.id, callId))
         .returning();
 
-      await recordCallSummaryMessage(db, {
-        conversationId: call.conversationId,
-        mentorshipId: call.mentorshipId,
-        actorId: user.id,
-        callType,
-        status: "declined",
-        durationSeconds: null,
-        recipientIds: [call.callerId, call.calleeId],
+      const serialized = emitCallUpdate(updated);
+      const calleeName = `${user.firstName} ${user.lastName}`.trim() || "Your partner";
+
+      after(async () => {
+        await Promise.all([
+          recordCallSummaryMessage(db, {
+            conversationId: call.conversationId,
+            mentorshipId: call.mentorshipId,
+            actorId: user.id,
+            callType,
+            status: "declined",
+            durationSeconds: null,
+            recipientIds: [call.callerId, call.calleeId],
+          }),
+          createNotification({
+            userId: call.callerId,
+            type: "new_message",
+            title: `${calleeName} declined your ${kindLabel}`,
+            message: "Tap to send a message or schedule another time.",
+            relatedEntityId: call.conversationId,
+            actionUrl: `/messages?chat=${call.conversationId}`,
+          }),
+        ]).catch(() => undefined);
       });
 
-      const [calleeUser] = await db
-        .select({ firstName: users.firstName, lastName: users.lastName })
-        .from(users)
-        .where(eq(users.id, user.id))
-        .limit(1);
-      const calleeName = calleeUser
-        ? `${calleeUser.firstName} ${calleeUser.lastName}`.trim()
-        : "Your partner";
-
-      await createNotification({
-        userId: call.callerId,
-        type: "new_message",
-        title: `${calleeName} declined your ${kindLabel}`,
-        message: "Tap to send a message or schedule another time.",
-        relatedEntityId: call.conversationId,
-        actionUrl: `/messages?chat=${call.conversationId}`,
-      });
-
-      return ok({ call: emitCallUpdate(updated) });
+      return ok({ call: serialized });
     }
 
     if (action === "cancel") {
@@ -205,27 +230,32 @@ export async function PATCH(
         .where(eq(directCalls.id, callId))
         .returning();
 
-      await recordCallSummaryMessage(db, {
-        conversationId: call.conversationId,
-        mentorshipId: call.mentorshipId,
-        actorId: user.id,
-        callType,
-        status: "missed",
-        durationSeconds: null,
-        recipientIds: [call.callerId, call.calleeId],
-      });
-
+      const serialized = emitCallUpdate(updated);
       const callerName = `${user.firstName} ${user.lastName}`.trim();
-      await createNotification({
-        userId: call.calleeId,
-        type: "new_message",
-        title: `Missed ${kindLabel} from ${callerName}`,
-        message: `You missed a ${kindLabel} from ${callerName}.`,
-        relatedEntityId: call.conversationId,
-        actionUrl: `/messages?chat=${call.conversationId}`,
+
+      after(async () => {
+        await Promise.all([
+          recordCallSummaryMessage(db, {
+            conversationId: call.conversationId,
+            mentorshipId: call.mentorshipId,
+            actorId: user.id,
+            callType,
+            status: "missed",
+            durationSeconds: null,
+            recipientIds: [call.callerId, call.calleeId],
+          }),
+          createNotification({
+            userId: call.calleeId,
+            type: "new_message",
+            title: `Missed ${kindLabel} from ${callerName}`,
+            message: `You missed a ${kindLabel} from ${callerName}.`,
+            relatedEntityId: call.conversationId,
+            actionUrl: `/messages?chat=${call.conversationId}`,
+          }),
+        ]).catch(() => undefined);
       });
 
-      return ok({ call: emitCallUpdate(updated) });
+      return ok({ call: serialized });
     }
 
     // action === "end"
@@ -250,29 +280,33 @@ export async function PATCH(
       .where(eq(directCalls.id, callId))
       .returning();
 
-    await recordCallSummaryMessage(db, {
-      conversationId: call.conversationId,
-      mentorshipId: call.mentorshipId,
-      actorId: user.id,
-      callType,
-      status: nextStatus,
-      durationSeconds,
-      recipientIds: [call.callerId, call.calleeId],
+    const serialized = emitCallUpdate(updated);
+
+    after(async () => {
+      await Promise.all([
+        recordCallSummaryMessage(db, {
+          conversationId: call.conversationId,
+          mentorshipId: call.mentorshipId,
+          actorId: user.id,
+          callType,
+          status: nextStatus,
+          durationSeconds,
+          recipientIds: [call.callerId, call.calleeId],
+        }),
+        nextStatus === "cancelled"
+          ? createNotification({
+              userId: call.calleeId,
+              type: "new_message",
+              title: `Missed ${kindLabel} from ${user.firstName} ${user.lastName}`.trim(),
+              message: `You missed a ${kindLabel} from ${user.firstName} ${user.lastName}`.trim() + ".",
+              relatedEntityId: call.conversationId,
+              actionUrl: `/messages?chat=${call.conversationId}`,
+            })
+          : Promise.resolve(),
+      ]).catch(() => undefined);
     });
 
-    if (nextStatus === "cancelled") {
-      const callerName = `${user.firstName} ${user.lastName}`.trim();
-      await createNotification({
-        userId: call.calleeId,
-        type: "new_message",
-        title: `Missed ${kindLabel} from ${callerName}`,
-        message: `You missed a ${kindLabel} from ${callerName}.`,
-        relatedEntityId: call.conversationId,
-        actionUrl: `/messages?chat=${call.conversationId}`,
-      });
-    }
-
-    return ok({ call: emitCallUpdate(updated) });
+    return ok({ call: serialized });
   } catch (error) {
     return handleRouteError("calls/[callId]/PATCH", error);
   }

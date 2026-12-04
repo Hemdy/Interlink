@@ -32,9 +32,26 @@ export function RealtimeProvider({
     let source: EventSource | null = null;
     let disposed = false;
 
+    const emitEvent = (event: RealtimeEvent) => {
+      for (const listener of listenersRef.current) {
+        listener(event);
+      }
+    };
+
     const connect = () => {
-      if (disposed || source) return;
+      if (disposed) return;
+      if (source && source.readyState !== EventSource.CLOSED) {
+        return;
+      }
+      if (source) {
+        source.close();
+        source = null;
+      }
       source = new EventSource("/api/v1/realtime/stream");
+
+      source.addEventListener("ready", () => {
+        emitEvent({ type: "realtime:ready" });
+      });
 
       source.addEventListener("message", (evt) => {
         try {
@@ -68,9 +85,7 @@ export function RealtimeProvider({
             }
           }
 
-          for (const listener of listenersRef.current) {
-            listener(parsed);
-          }
+          emitEvent(parsed);
         } catch {
           // Ignore malformed SSE payload
         }
@@ -84,22 +99,20 @@ export function RealtimeProvider({
       }
     };
 
-    const handleVisibility = () => {
+    const handleVisibilityOrOnline = () => {
       if (document.visibilityState === "visible") {
         connect();
-      } else {
-        disconnect();
       }
     };
 
-    if (document.visibilityState === "visible") {
-      connect();
-    }
-    document.addEventListener("visibilitychange", handleVisibility);
+    connect();
+    document.addEventListener("visibilitychange", handleVisibilityOrOnline);
+    window.addEventListener("online", handleVisibilityOrOnline);
 
     return () => {
       disposed = true;
-      document.removeEventListener("visibilitychange", handleVisibility);
+      document.removeEventListener("visibilitychange", handleVisibilityOrOnline);
+      window.removeEventListener("online", handleVisibilityOrOnline);
       disconnect();
     };
   }, [userId]);

@@ -29,6 +29,12 @@ import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import { ConversationChatPanel, type ChatMessageItem } from "@/features/messaging/ui/ConversationChatPanel";
+import {
+  createTempMessageId,
+  markOptimisticMessageFailed,
+  reconcileConfirmedMessage,
+  reconcileRealtimeMessage,
+} from "@/features/messaging/ui/messageStateHelpers";
 import { useRealtimeSubscription } from "@/features/realtime/RealtimeProvider";
 import type {
   GroupMemberDetail,
@@ -90,11 +96,14 @@ export function GroupRoomClient({
   // Real-time event-driven group messages & room updates via SSE (zero periodic polling)
   useRealtimeSubscription((event) => {
     if (!isActiveMember) return;
+    if (event.type === "realtime:ready") {
+      void refreshRoom();
+      return;
+    }
     if (event.type === "group:message" && event.groupId === group.id) {
-      setMessages((prev) => {
-        if (prev.some((m) => m.id === event.message.id)) return prev;
-        return [...prev, event.message];
-      });
+      setMessages((prev) =>
+        reconcileRealtimeMessage(prev, event.message, currentUser.id),
+      );
       return;
     }
     if (event.type === "group:updated" && event.groupId === group.id) {
@@ -133,13 +142,18 @@ export function GroupRoomClient({
     }
   }
 
+  type GroupMessageStateItem = GroupMessageDetail & {
+    deliveryStatus?: "sending" | "sent" | "failed";
+  };
+
   async function handleSendMessage(
     content: string,
     attachmentUrl?: string | null,
     replyToMessageId?: string | null,
+    replacingId?: string,
   ): Promise<boolean> {
-    const tempId = `temp-msg-${Date.now()}`;
-    const optimistic: GroupMessageDetail = {
+    const tempId = createTempMessageId();
+    const optimistic: GroupMessageStateItem = {
       id: tempId,
       groupId: group.id,
       senderId: currentUser.id,
@@ -149,8 +163,13 @@ export function GroupRoomClient({
       content,
       attachmentUrl: attachmentUrl ?? null,
       createdAt: new Date().toISOString(),
+      deliveryStatus: "sending",
     };
-    setMessages((prev) => [...prev, optimistic]);
+    setMessages((prev) =>
+      replacingId
+        ? prev.map((m) => (m.id === replacingId ? optimistic : m))
+        : [...prev, optimistic],
+    );
 
     try {
       const res = await fetch(`/api/v1/groups/${group.id}/messages`, {
@@ -167,19 +186,23 @@ export function GroupRoomClient({
         error?: { message: string };
       };
       if (!res.ok || !json.data?.message) {
-        setMessages((prev) => prev.filter((m) => m.id !== tempId));
+        setMessages((prev) => markOptimisticMessageFailed(prev, tempId));
         pushToast({ kind: "error", title: json.error?.message ?? "Unable to send message" });
         return false;
       }
       setMessages((prev) =>
-        prev.map((m) => (m.id === tempId ? json.data!.message : m)),
+        reconcileConfirmedMessage(prev, tempId, json.data!.message),
       );
       return true;
     } catch {
-      setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      setMessages((prev) => markOptimisticMessageFailed(prev, tempId));
       pushToast({ kind: "error", title: "Network error sending message" });
       return false;
     }
+  }
+
+  function handleDismissFailedMessage(failedId: string) {
+    setMessages((prev) => prev.filter((m) => m.id !== failedId));
   }
 
   async function handleCopyInviteLink() {
@@ -328,6 +351,7 @@ export function GroupRoomClient({
     content: m.content,
     attachmentUrl: m.attachmentUrl,
     createdAt: m.createdAt,
+    deliveryStatus: (m as GroupMessageStateItem).deliveryStatus,
   }));
 
   if (!isActiveMember) {
@@ -515,6 +539,15 @@ export function GroupRoomClient({
           enableDirectCalls={false}
           messages={chatMessages}
           onSendMessage={handleSendMessage}
+          onRetryMessage={(failedMsg) =>
+            handleSendMessage(
+              failedMsg.content,
+              failedMsg.attachmentUrl,
+              failedMsg.replyToMessageId ?? null,
+              failedMsg.id,
+            )
+          }
+          onDismissFailedMessage={handleDismissFailedMessage}
           className="h-[calc(100dvh-230px)] min-h-[420px] lg:h-[calc(100vh-14rem)]"
         />
       </div>

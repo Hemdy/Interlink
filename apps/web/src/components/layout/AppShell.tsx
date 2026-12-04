@@ -45,8 +45,7 @@ import {
 } from "@/components/layout/MobilePWABottomNav";
 import { WorkspaceHeaderProvider } from "@/components/layout/WorkspaceHeaderContext";
 import { useTopNavScrollVisibility } from "@/components/layout/useTopNavScrollVisibility";
-import { DirectCallProvider } from "@/features/calling/DirectCallProvider";
-import { RealtimeProvider } from "@/features/realtime/RealtimeProvider";
+import { SyncRealtimeCallUser } from "@/features/calling/RootRealtimeCallBridge";
 
 interface NavItem {
   label: string;
@@ -264,15 +263,6 @@ export function AppShell({
   );
 
   return (
-    <RealtimeProvider userId={user.id}>
-    <DirectCallProvider
-      currentUser={{
-        id: user.id,
-        firstName: user.firstName,
-        lastName: user.lastName,
-        profileImage: user.profileImage,
-      }}
-    >
     <div
       className={`min-h-screen transition-colors ${
         isHomeFeedRoute
@@ -280,6 +270,7 @@ export function AppShell({
           : "bg-interlink-app-bg text-interlink-ink"
       }`}
     >
+      <SyncRealtimeCallUser user={user} />
       {/* Desktop fixed sidebar (hidden when PWA bottom nav mode is active) */}
       {!useBottomNav && (
         <aside
@@ -492,7 +483,5 @@ export function AppShell({
         />
       )}
     </div>
-    </DirectCallProvider>
-    </RealtimeProvider>
   );
 }

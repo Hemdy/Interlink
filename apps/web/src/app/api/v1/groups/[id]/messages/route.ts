@@ -1,3 +1,4 @@
+import { after } from "next/server";
 import { and, asc, eq } from "drizzle-orm";
 import {
   getDb,
@@ -16,7 +17,6 @@ import {
   parseBody,
 } from "@/lib/api/http";
 import { getCurrentUser } from "@/lib/auth/session";
-import { getActiveGroupRecipientIds } from "@/features/groups/infrastructure/groupQueries";
 import { createNotification } from "@/lib/notifications/service";
 import { publishRealtimeEvent } from "@/lib/realtime/bus";
 
@@ -112,13 +112,37 @@ export async function POST(
     const { id } = await context.params;
     if (!uuidSchema.safeParse(id).success) return apiError("Invalid group ID.", 400);
 
-    const allowed = await canAccessGroupMessages(id, user.id);
+    const db = getDb();
+    const [parsed, groupRow, activeMemberRows] = await Promise.all([
+      parseBody(request, sendGroupMessageSchema),
+      db
+        .select({
+          id: mentorshipGroups.id,
+          mentorId: mentorshipGroups.mentorId,
+          name: mentorshipGroups.name,
+        })
+        .from(mentorshipGroups)
+        .where(eq(mentorshipGroups.id, id))
+        .limit(1)
+        .then((rows) => rows[0] ?? null),
+      db
+        .select({ userId: mentorshipGroupMembers.userId })
+        .from(mentorshipGroupMembers)
+        .where(
+          and(
+            eq(mentorshipGroupMembers.groupId, id),
+            eq(mentorshipGroupMembers.status, "active"),
+          ),
+        ),
+    ]);
+
+    if (parsed.error) return parsed.error;
+    if (!groupRow) return apiError("Join this mentorship group to send messages.", 403);
+
+    const activeUserIds = new Set(activeMemberRows.map((m) => m.userId));
+    const allowed = groupRow.mentorId === user.id || activeUserIds.has(user.id);
     if (!allowed) return apiError("Join this mentorship group to send messages.", 403);
 
-    const parsed = await parseBody(request, sendGroupMessageSchema);
-    if (parsed.error) return parsed.error;
-
-    const db = getDb();
     let validReplyId: string | null = null;
     if (parsed.data.replyToMessageId) {
       const [parent] = await db
@@ -146,28 +170,9 @@ export async function POST(
       })
       .returning();
 
-    const [group] = await db
-      .update(mentorshipGroups)
-      .set({ updatedAt: now })
-      .where(eq(mentorshipGroups.id, id))
-      .returning({ name: mentorshipGroups.name });
-
-    const recipients = await getActiveGroupRecipientIds(id, user.id);
-    await Promise.all(
-      recipients.map((recipientId) =>
-        createNotification({
-          userId: recipientId,
-          type: "new_message",
-          title: `${user.firstName} in ${group?.name ?? "Group"}`,
-          message:
-            parsed.data.content.length > 90
-              ? `${parsed.data.content.slice(0, 90)}...`
-              : parsed.data.content,
-          relatedEntityId: id,
-          actionUrl: `/groups/${id}`,
-        }),
-      ),
-    );
+    const recipientSet = new Set<string>([groupRow.mentorId, ...activeUserIds]);
+    recipientSet.delete(user.id);
+    const recipients = Array.from(recipientSet);
 
     const payloadMsg = inserted
       ? {
@@ -190,6 +195,25 @@ export async function POST(
         message: payloadMsg,
       });
     }
+
+    after(async () => {
+      await Promise.all([
+        db.update(mentorshipGroups).set({ updatedAt: now }).where(eq(mentorshipGroups.id, id)),
+        ...recipients.map((recipientId) =>
+          createNotification({
+            userId: recipientId,
+            type: "new_message",
+            title: `${user.firstName} in ${groupRow.name}`,
+            message:
+              parsed.data.content.length > 90
+                ? `${parsed.data.content.slice(0, 90)}...`
+                : parsed.data.content,
+            relatedEntityId: id,
+            actionUrl: `/groups/${id}`,
+          }),
+        ),
+      ]).catch(() => undefined);
+    });
 
     return created({ message: payloadMsg });
   } catch (error) {

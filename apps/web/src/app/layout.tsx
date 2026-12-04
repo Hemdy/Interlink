@@ -6,6 +6,7 @@ import { ThemeProvider } from "@/components/theme/ThemeProvider";
 import { BrandPreloader } from "@/components/ui/BrandPreloader";
 import { NavigationProgress } from "@/components/ui/NavigationProgress";
 import { ToastProvider } from "@/components/ui/ToastProvider";
+import { RootRealtimeCallBridge } from "@/features/calling/RootRealtimeCallBridge";
 
 const plusJakartaSans = Plus_Jakarta_Sans({
   subsets: ["latin"],
@@ -93,7 +94,9 @@ export default function RootLayout({
         <ThemeProvider>
           <NavigationProgress />
           <BrandPreloader />
-          <ToastProvider>{children}</ToastProvider>
+          <ToastProvider>
+            <RootRealtimeCallBridge>{children}</RootRealtimeCallBridge>
+          </ToastProvider>
         </ThemeProvider>
       </body>
     </html>

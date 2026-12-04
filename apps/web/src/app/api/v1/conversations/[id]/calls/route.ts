@@ -1,8 +1,10 @@
-import { and, desc, eq, inArray, or } from "drizzle-orm";
+import { after } from "next/server";
+import { and, desc, eq, gt, or } from "drizzle-orm";
 import {
   conversations,
   directCalls,
   getDb,
+  mentorships,
   userBlocks,
 } from "@interlink/database";
 import { startDirectCallSchema, uuidSchema } from "@interlink/validation";
@@ -79,54 +81,68 @@ export async function POST(
     if (!uuidSchema.safeParse(id).success) return apiError("Invalid conversation ID.", 400);
 
     const db = getDb();
-    const [conv] = await db
-      .select()
-      .from(conversations)
-      .where(eq(conversations.id, id))
-      .limit(1);
+    const [parsed, [convRow]] = await Promise.all([
+      parseBody(request, startDirectCallSchema),
+      db
+        .select({
+          conversationId: conversations.id,
+          mentorshipId: mentorships.id,
+          mentorId: mentorships.mentorId,
+          menteeId: mentorships.menteeId,
+          mentorshipStatus: mentorships.status,
+        })
+        .from(conversations)
+        .innerJoin(mentorships, eq(conversations.mentorshipId, mentorships.id))
+        .where(eq(conversations.id, id))
+        .limit(1),
+    ]);
 
-    if (!conv) return apiError("Conversation not found.", 404);
-
-    const mentorship = await getMentorshipForParticipant(conv.mentorshipId, user.id);
-    if (!mentorship) return apiError("Forbidden.", 403);
-
-    if (mentorship.status === "terminated") {
+    if (parsed.error) return parsed.error;
+    if (!convRow) return apiError("Conversation not found.", 404);
+    if (convRow.mentorId !== user.id && convRow.menteeId !== user.id) {
+      return apiError("Forbidden.", 403);
+    }
+    if (convRow.mentorshipStatus === "terminated") {
       return apiError("Cannot start calls in a terminated mentorship.", 409);
     }
 
-    const otherUserId =
-      mentorship.mentorId === user.id ? mentorship.menteeId : mentorship.mentorId;
+    const otherUserId = convRow.mentorId === user.id ? convRow.menteeId : convRow.mentorId;
+    const staleCutoff = new Date(Date.now() - 45_000);
 
-    const [blocked] = await db
-      .select()
-      .from(userBlocks)
-      .where(
-        or(
-          and(eq(userBlocks.blockerId, user.id), eq(userBlocks.blockedUserId, otherUserId)),
-          and(eq(userBlocks.blockerId, otherUserId), eq(userBlocks.blockedUserId, user.id)),
-        ),
-      )
-      .limit(1);
+    const [blocked, existingLive] = await Promise.all([
+      db
+        .select({ blockerId: userBlocks.blockerId })
+        .from(userBlocks)
+        .where(
+          or(
+            and(eq(userBlocks.blockerId, user.id), eq(userBlocks.blockedUserId, otherUserId)),
+            and(eq(userBlocks.blockerId, otherUserId), eq(userBlocks.blockedUserId, user.id)),
+          ),
+        )
+        .limit(1)
+        .then((rows) => rows[0] ?? null),
+      db
+        .select()
+        .from(directCalls)
+        .where(
+          and(
+            eq(directCalls.conversationId, id),
+            or(
+              eq(directCalls.status, "active"),
+              and(
+                eq(directCalls.status, "ringing"),
+                gt(directCalls.startedAt, staleCutoff),
+              ),
+            ),
+          ),
+        )
+        .limit(1)
+        .then((rows) => rows[0] ?? null),
+    ]);
 
     if (blocked) {
       return apiError("Calling is unavailable because one participant has blocked the other.", 403);
     }
-
-    const parsed = await parseBody(request, startDirectCallSchema);
-    if (parsed.error) return parsed.error;
-
-    await expireStaleRingingCalls(db);
-
-    const [existingLive] = await db
-      .select()
-      .from(directCalls)
-      .where(
-        and(
-          eq(directCalls.conversationId, id),
-          inArray(directCalls.status, ["ringing", "active"]),
-        ),
-      )
-      .limit(1);
 
     if (existingLive) {
       return ok({ call: serializeDirectCall(existingLive), reused: true });
@@ -136,7 +152,7 @@ export async function POST(
       .insert(directCalls)
       .values({
         conversationId: id,
-        mentorshipId: mentorship.id,
+        mentorshipId: convRow.mentorshipId,
         callerId: user.id,
         calleeId: otherUserId,
         callType: parsed.data.callType,
@@ -148,18 +164,6 @@ export async function POST(
     if (!inserted) {
       return apiError("Failed to initiate call.", 500);
     }
-
-    const kindLabel = parsed.data.callType === "video" ? "Video Call" : "Voice Call";
-    const callerName = `${user.firstName} ${user.lastName}`.trim();
-
-    await createNotification({
-      userId: otherUserId,
-      type: "new_message",
-      title: `Incoming ${kindLabel} from ${callerName}`,
-      message: `Tap to answer ${callerName}'s ${kindLabel.toLowerCase()} in direct messages.`,
-      relatedEntityId: id,
-      actionUrl: `/messages?chat=${id}&call=${inserted.id}`,
-    });
 
     const serialized = serializeDirectCall(inserted);
     void publishRealtimeEvent([otherUserId], {
@@ -175,6 +179,23 @@ export async function POST(
     void publishRealtimeEvent([user.id], {
       type: "call:updated",
       call: serialized,
+    });
+
+    const kindLabel = parsed.data.callType === "video" ? "Video Call" : "Voice Call";
+    const callerName = `${user.firstName} ${user.lastName}`.trim();
+
+    after(async () => {
+      await Promise.all([
+        expireStaleRingingCalls(db),
+        createNotification({
+          userId: otherUserId,
+          type: "new_message",
+          title: `Incoming ${kindLabel} from ${callerName}`,
+          message: `Tap to answer ${callerName}'s ${kindLabel.toLowerCase()} in direct messages.`,
+          relatedEntityId: id,
+          actionUrl: `/messages?chat=${id}&call=${inserted.id}`,
+        }),
+      ]).catch(() => undefined);
     });
 
     return created({ call: serialized });

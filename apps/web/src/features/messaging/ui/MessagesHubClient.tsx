@@ -15,6 +15,12 @@ import {
   type ChatMessageItem,
   type ChatParticipant,
 } from "./ConversationChatPanel";
+import {
+  createTempMessageId,
+  markOptimisticMessageFailed,
+  reconcileConfirmedMessage,
+  reconcileRealtimeMessage,
+} from "./messageStateHelpers";
 
 export interface ConversationThreadSummary {
   conversationId: string;
@@ -73,18 +79,36 @@ export function MessagesHubClient({
 
   // Real-time incoming 1-on-1 DM messages and call summaries via SSE
   useRealtimeSubscription((event) => {
+    if (event.type === "realtime:ready" && activeThread?.conversationId) {
+      const convId = activeThread.conversationId;
+      void fetch(`/api/v1/conversations/${convId}/messages`, { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((json: { data?: { messages: ChatMessageItem[] } } | null) => {
+          const msgs = json?.data?.messages;
+          if (!msgs) return;
+          setMessagesByConv((prev) => ({ ...prev, [convId]: msgs }));
+        })
+        .catch(() => undefined);
+      return;
+    }
     if (event.type !== "dm:message") return;
     const { conversationId: convId, message } = event;
     setMessagesByConv((prev) => {
       const existing = prev[convId];
       if (!existing) return prev;
-      if (existing.some((m) => m.id === message.id)) return prev;
-      return { ...prev, [convId]: [...existing, message] };
+      return {
+        ...prev,
+        [convId]: reconcileRealtimeMessage(existing, message, currentUser.id),
+      };
     });
     setThreads((prev) =>
       prev.map((t) =>
         t.conversationId === convId
-          ? { ...t, lastMessage: message, updatedAt: message.createdAt }
+          ? {
+              ...t,
+              lastMessage: { ...message, deliveryStatus: "sent" },
+              updatedAt: message.createdAt,
+            }
           : t,
       ),
     );
@@ -164,8 +188,9 @@ export function MessagesHubClient({
     content: string,
     attachmentUrl?: string | null,
     replyToMessageId?: string | null,
+    replacingId?: string,
   ): Promise<boolean> {
-    const tempId = `temp-msg-${Date.now()}`;
+    const tempId = createTempMessageId();
     const optimisticMsg: ChatMessageItem = {
       id: tempId,
       senderId: currentUser.id,
@@ -173,12 +198,19 @@ export function MessagesHubClient({
       content,
       attachmentUrl: attachmentUrl ?? null,
       createdAt: new Date().toISOString(),
+      deliveryStatus: "sending",
     };
 
-    setMessagesByConv((prev) => ({
-      ...prev,
-      [conversationId]: [...(prev[conversationId] ?? []), optimisticMsg],
-    }));
+    setMessagesByConv((prev) => {
+      const currentList = prev[conversationId] ?? [];
+      const nextList = replacingId
+        ? currentList.map((m) => (m.id === replacingId ? optimisticMsg : m))
+        : [...currentList, optimisticMsg];
+      return {
+        ...prev,
+        [conversationId]: nextList,
+      };
+    });
 
     setThreads((prev) =>
       prev.map((t) =>
@@ -204,11 +236,13 @@ export function MessagesHubClient({
       };
 
       if (res.ok && json.data?.message) {
-        const saved = json.data.message;
+        const saved: ChatMessageItem = { ...json.data.message, deliveryStatus: "sent" };
         setMessagesByConv((prev) => ({
           ...prev,
-          [conversationId]: (prev[conversationId] ?? []).map((m) =>
-            m.id === tempId ? saved : m,
+          [conversationId]: reconcileConfirmedMessage(
+            prev[conversationId] ?? [],
+            tempId,
+            saved,
           ),
         }));
         setThreads((prev) =>
@@ -221,18 +255,25 @@ export function MessagesHubClient({
 
       setMessagesByConv((prev) => ({
         ...prev,
-        [conversationId]: (prev[conversationId] ?? []).filter((m) => m.id !== tempId),
+        [conversationId]: markOptimisticMessageFailed(prev[conversationId] ?? [], tempId),
       }));
       pushToast({ kind: "error", title: json.error?.message ?? "Unable to send message" });
       return false;
     } catch {
       setMessagesByConv((prev) => ({
         ...prev,
-        [conversationId]: (prev[conversationId] ?? []).filter((m) => m.id !== tempId),
+        [conversationId]: markOptimisticMessageFailed(prev[conversationId] ?? [], tempId),
       }));
       pushToast({ kind: "error", title: "Network error sending message" });
       return false;
     }
+  }
+
+  function handleDismissFailedMessage(conversationId: string, failedId: string) {
+    setMessagesByConv((prev) => ({
+      ...prev,
+      [conversationId]: (prev[conversationId] ?? []).filter((m) => m.id !== failedId),
+    }));
   }
 
   if (threads.length === 0) {
@@ -408,6 +449,18 @@ export function MessagesHubClient({
                 attachmentUrl,
                 replyToMessageId,
               )
+            }
+            onRetryMessage={(failedMsg) =>
+              handleSendMessage(
+                activeThread.conversationId,
+                failedMsg.content,
+                failedMsg.attachmentUrl,
+                failedMsg.replyToMessageId ?? null,
+                failedMsg.id,
+              )
+            }
+            onDismissFailedMessage={(failedId) =>
+              handleDismissFailedMessage(activeThread.conversationId, failedId)
             }
             onBack={() => {
               if (focusedView) {
