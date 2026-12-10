@@ -31,6 +31,9 @@ loadRootEnvFile(".env");
 
 const nextConfig: NextConfig = {
   serverExternalPackages: ["web-push"],
+  experimental: {
+    proxyClientMaxBodySize: "30mb",
+  },
   transpilePackages: [
     "@interlink/billing",
     "@interlink/database",

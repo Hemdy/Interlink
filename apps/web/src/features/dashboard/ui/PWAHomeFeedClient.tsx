@@ -44,6 +44,7 @@ import { useToast } from "@/components/ui/ToastProvider";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import type { CommunityPostItem } from "@/features/content/infrastructure/postQueries";
 import { CreatePostModal } from "@/features/dashboard/ui/CreatePostModal";
+import { ConnectMentorControl } from "@/features/discovery/ui/ConnectMentorControl";
 import {
   EventsPromotionsCarousel,
   MentorDiscoveryCarousel,
@@ -1838,12 +1839,11 @@ export function PWAHomeFeedClient({
                             >
                               Profile
                             </Link>
-                            <Link
-                              href={`/mentors/${entry.mentor.userId}#request`}
-                              className="rounded-full bg-interlink-forest px-3 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-interlink-forest-hover"
-                            >
-                              Connect
-                            </Link>
+                            <ConnectMentorControl
+                              mentor={entry.mentor}
+                              viewerUserId={user.id}
+                              variant="feed"
+                            />
                           </>
                         }
                       />

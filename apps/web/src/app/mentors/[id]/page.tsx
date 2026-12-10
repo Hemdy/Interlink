@@ -32,10 +32,7 @@ export default async function MentorDetailPage({
   const hasPriorityRequests = hasEntitlement(viewerEntitlements, "mentee.priority_requests");
   const pricingCurrency = mentor.pricingCurrency || "USD";
 
-  const canRequest =
-    mentor.availabilityStatus === "accepting" &&
-    mentor.activeMenteeCount < mentor.maximumMentees &&
-    user?.id !== mentor.userId;
+  const canRequest = mentor.connectionState === "available";
 
   const slotOptions = mentor.availabilitySlots.map(
     (s) => `${dayNames[s.dayOfWeek]} ${s.startTime}–${s.endTime} (${s.timezone})`,
@@ -244,6 +241,8 @@ export default async function MentorDetailPage({
                   mentorName={`${mentor.firstName} ${mentor.lastName}`}
                   initialSaved={mentor.isSaved}
                   canRequest={canRequest}
+                  connectionState={mentor.connectionState}
+                  connectedMentorshipId={mentor.connectedMentorshipId}
                   user={user}
                   pricing={{
                     pricingMode: mentor.pricingMode,

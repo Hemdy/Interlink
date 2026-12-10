@@ -211,7 +211,7 @@ export async function listUserPublishedContent(userId: string): Promise<{
       .select(COMMUNITY_POST_SELECT)
       .from(communityPosts)
       .innerJoin(users, eq(communityPosts.authorId, users.id))
-      .where(eq(communityPosts.authorId, userId))
+      .where(and(eq(communityPosts.authorId, userId), eq(communityPosts.isPublished, true)))
       .orderBy(desc(communityPosts.createdAt))
       .limit(60),
     db
@@ -227,7 +227,7 @@ export async function listUserPublishedContent(userId: string): Promise<{
         createdAt: mentorReels.createdAt,
       })
       .from(mentorReels)
-      .where(eq(mentorReels.mentorId, userId))
+      .where(and(eq(mentorReels.mentorId, userId), eq(mentorReels.isPublished, true)))
       .orderBy(desc(mentorReels.createdAt))
       .limit(30),
     db

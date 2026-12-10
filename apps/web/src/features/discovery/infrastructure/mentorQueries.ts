@@ -7,12 +7,13 @@ import {
   menteeProfiles,
   mentorAvailability,
   mentorProfiles,
+  mentorshipRequests,
   mentorships,
   savedMentors,
   userBlocks,
   users,
 } from "@interlink/database";
-import type { PublicMentorSummary } from "@interlink/types";
+import { resolveMentorConnectionState, type PublicMentorSummary } from "@interlink/types";
 import { scoreMentorCompatibility } from "../domain/matching";
 
 export interface MentorDirectoryFilters {
@@ -120,24 +121,50 @@ export async function listPublicMentors(filters: MentorDirectoryFilters = {}): P
 
   const viewerId = filters.viewerUserId ?? null;
 
-  const [{ rows, activeCounts }, savedRows, blockRows] = await Promise.all([
-    getCachedPublicMentorCatalog(),
-    viewerId
-      ? db
-          .select({ mentorId: savedMentors.mentorId })
-          .from(savedMentors)
-          .where(eq(savedMentors.menteeId, viewerId))
-      : Promise.resolve([]),
-    viewerId
-      ? db
-          .select({
-            blockerId: userBlocks.blockerId,
-            blockedUserId: userBlocks.blockedUserId,
-          })
-          .from(userBlocks)
-          .where(inArray(userBlocks.blockerId, [viewerId]))
-      : Promise.resolve([]),
-  ]);
+  const [{ rows, activeCounts }, savedRows, blockRows, pendingRequestRows, connectedRows] =
+    await Promise.all([
+      getCachedPublicMentorCatalog(),
+      viewerId
+        ? db
+            .select({ mentorId: savedMentors.mentorId })
+            .from(savedMentors)
+            .where(eq(savedMentors.menteeId, viewerId))
+        : Promise.resolve([]),
+      viewerId
+        ? db
+            .select({
+              blockerId: userBlocks.blockerId,
+              blockedUserId: userBlocks.blockedUserId,
+            })
+            .from(userBlocks)
+            .where(inArray(userBlocks.blockerId, [viewerId]))
+        : Promise.resolve([]),
+      viewerId
+        ? db
+            .select({ mentorId: mentorshipRequests.mentorId })
+            .from(mentorshipRequests)
+            .where(
+              and(
+                eq(mentorshipRequests.menteeId, viewerId),
+                inArray(mentorshipRequests.status, ["pending", "info_requested"]),
+              ),
+            )
+        : Promise.resolve([]),
+      viewerId
+        ? db
+            .select({
+              id: mentorships.id,
+              mentorId: mentorships.mentorId,
+            })
+            .from(mentorships)
+            .where(
+              and(
+                eq(mentorships.menteeId, viewerId),
+                inArray(mentorships.status, ["active", "paused"]),
+              ),
+            )
+        : Promise.resolve([]),
+    ]);
 
   const activeCountMap = new Map<string, number>();
   for (const row of activeCounts) {
@@ -146,6 +173,10 @@ export async function listPublicMentors(filters: MentorDirectoryFilters = {}): P
 
   const savedSet = new Set<string>(savedRows.map((row) => row.mentorId));
   const blockedSet = new Set<string>(blockRows.map((row) => row.blockedUserId));
+  const pendingMentorSet = new Set<string>(pendingRequestRows.map((row) => row.mentorId));
+  const connectedMentorshipMap = new Map<string, string>(
+    connectedRows.map((row) => [row.mentorId, row.id]),
+  );
 
   // Visibility & business rules filtering (FR-DISC-10)
   const filtered = rows
@@ -200,44 +231,60 @@ export async function listPublicMentors(filters: MentorDirectoryFilters = {}): P
       }
       return true;
     })
-    .map<PublicMentorSummary>((row) => ({
-      userId: row.userId,
-      firstName: row.firstName,
-      lastName: row.lastName,
-      profileImage: row.profileImage,
-      currentPosition: row.currentPosition,
-      organisation: row.organisation,
-      industryId: row.industryId,
-      industryName: row.industryName,
-      yearsOfExperience: row.yearsOfExperience,
-      biography: row.biography,
-      expertiseTags: row.expertiseAreas,
-      mentorshipInterests: row.mentorshipInterests,
-      mentorshipApproach: row.mentorshipApproach,
-      mentorshipGoals: row.mentorshipGoals,
-      targetMenteeTypes: row.targetMenteeTypes,
-      expectedMenteeOutcomes: row.expectedMenteeOutcomes,
-      languages: row.languages,
-      availabilityStatus: row.availabilityStatus,
-      verificationStatus: row.verificationStatus,
-      sessionPreference: row.sessionPreference,
-      maximumMentees: row.maximumMentees,
-      activeMenteeCount: activeCountMap.get(row.userId) ?? 0,
-      pricingMode: row.pricingMode,
-      offersFreeMentorship: row.offersFreeMentorship,
-      pricingCurrency: row.pricingCurrency,
-      hourlyRateCents: row.hourlyRateCents,
-      sessionRateCents: row.sessionRateCents,
-      monthlyRateCents: row.monthlyRateCents,
-      hourlyRateNgn: row.hourlyRateNgn,
-      sessionRateNgn: row.sessionRateNgn,
-      monthlyRateNgn: row.monthlyRateNgn,
-      isFeaturedMentor: row.isFeaturedMentor,
-      profileCompletion: row.profileCompletion,
-      location: row.location,
-      updatedAt: row.updatedAt,
-      isSaved: savedSet.has(row.userId),
-    }));
+    .map<PublicMentorSummary>((row) => {
+      const activeMenteeCount = activeCountMap.get(row.userId) ?? 0;
+      const connectedMentorshipId = connectedMentorshipMap.get(row.userId) ?? null;
+      const isPendingRequest = pendingMentorSet.has(row.userId);
+      const connectionState = resolveMentorConnectionState({
+        viewerUserId: viewerId,
+        mentorUserId: row.userId,
+        availabilityStatus: row.availabilityStatus,
+        activeMenteeCount,
+        maximumMentees: row.maximumMentees,
+        isPendingRequest,
+        isConnected: Boolean(connectedMentorshipId),
+      });
+      return {
+        userId: row.userId,
+        firstName: row.firstName,
+        lastName: row.lastName,
+        profileImage: row.profileImage,
+        currentPosition: row.currentPosition,
+        organisation: row.organisation,
+        industryId: row.industryId,
+        industryName: row.industryName,
+        yearsOfExperience: row.yearsOfExperience,
+        biography: row.biography,
+        expertiseTags: row.expertiseAreas,
+        mentorshipInterests: row.mentorshipInterests,
+        mentorshipApproach: row.mentorshipApproach,
+        mentorshipGoals: row.mentorshipGoals,
+        targetMenteeTypes: row.targetMenteeTypes,
+        expectedMenteeOutcomes: row.expectedMenteeOutcomes,
+        languages: row.languages,
+        availabilityStatus: row.availabilityStatus,
+        verificationStatus: row.verificationStatus,
+        sessionPreference: row.sessionPreference,
+        maximumMentees: row.maximumMentees,
+        activeMenteeCount,
+        pricingMode: row.pricingMode,
+        offersFreeMentorship: row.offersFreeMentorship,
+        pricingCurrency: row.pricingCurrency,
+        hourlyRateCents: row.hourlyRateCents,
+        sessionRateCents: row.sessionRateCents,
+        monthlyRateCents: row.monthlyRateCents,
+        hourlyRateNgn: row.hourlyRateNgn,
+        sessionRateNgn: row.sessionRateNgn,
+        monthlyRateNgn: row.monthlyRateNgn,
+        isFeaturedMentor: row.isFeaturedMentor,
+        profileCompletion: row.profileCompletion,
+        location: row.location,
+        updatedAt: row.updatedAt,
+        isSaved: savedSet.has(row.userId),
+        connectionState,
+        connectedMentorshipId,
+      };
+    });
 
   if (viewerId) {
     const [mentee] = await db
@@ -424,33 +471,83 @@ export async function getMentorPublicDetail(mentorUserId: string, viewerUserId?:
   if (row.visibility === "private" && row.userId !== viewerUserId) return null;
   if (row.visibility === "members_only" && !viewerUserId) return null;
 
-  const [activeCountRow] = await db
-    .select({ total: count() })
-    .from(mentorships)
-    .where(and(eq(mentorships.mentorId, mentorUserId), eq(mentorships.status, "active")));
+  const [[activeCountRow], availabilitySlots, savedRow, pendingReqRow, existingMentorshipRow] =
+    await Promise.all([
+      db
+        .select({ total: count() })
+        .from(mentorships)
+        .where(and(eq(mentorships.mentorId, mentorUserId), eq(mentorships.status, "active"))),
+      db
+        .select()
+        .from(mentorAvailability)
+        .where(
+          and(
+            eq(mentorAvailability.mentorId, mentorUserId),
+            eq(mentorAvailability.isActive, true),
+          ),
+        ),
+      viewerUserId
+        ? db
+            .select({ menteeId: savedMentors.menteeId })
+            .from(savedMentors)
+            .where(
+              and(
+                eq(savedMentors.menteeId, viewerUserId),
+                eq(savedMentors.mentorId, mentorUserId),
+              ),
+            )
+            .limit(1)
+            .then((r) => r[0] ?? null)
+        : Promise.resolve(null),
+      viewerUserId
+        ? db
+            .select({ id: mentorshipRequests.id })
+            .from(mentorshipRequests)
+            .where(
+              and(
+                eq(mentorshipRequests.menteeId, viewerUserId),
+                eq(mentorshipRequests.mentorId, mentorUserId),
+                inArray(mentorshipRequests.status, ["pending", "info_requested"]),
+              ),
+            )
+            .limit(1)
+            .then((r) => r[0] ?? null)
+        : Promise.resolve(null),
+      viewerUserId
+        ? db
+            .select({ id: mentorships.id })
+            .from(mentorships)
+            .where(
+              and(
+                eq(mentorships.menteeId, viewerUserId),
+                eq(mentorships.mentorId, mentorUserId),
+                inArray(mentorships.status, ["active", "paused"]),
+              ),
+            )
+            .limit(1)
+            .then((r) => r[0] ?? null)
+        : Promise.resolve(null),
+    ]);
 
-  const availabilitySlots = await db
-    .select()
-    .from(mentorAvailability)
-    .where(and(eq(mentorAvailability.mentorId, mentorUserId), eq(mentorAvailability.isActive, true)));
-
-  let isSaved = false;
-  if (viewerUserId) {
-    const [saved] = await db
-      .select()
-      .from(savedMentors)
-      .where(
-        and(eq(savedMentors.menteeId, viewerUserId), eq(savedMentors.mentorId, mentorUserId)),
-      )
-      .limit(1);
-    isSaved = Boolean(saved);
-  }
+  const activeMenteeCount = Number(activeCountRow?.total ?? 0);
+  const connectionState = resolveMentorConnectionState({
+    viewerUserId,
+    mentorUserId,
+    availabilityStatus: row.availabilityStatus,
+    activeMenteeCount,
+    maximumMentees: row.maximumMentees,
+    isPendingRequest: Boolean(pendingReqRow),
+    isConnected: Boolean(existingMentorshipRow),
+  });
 
   return {
     ...row,
-    activeMenteeCount: Number(activeCountRow?.total ?? 0),
+    activeMenteeCount,
     availabilitySlots,
-    isSaved,
+    isSaved: Boolean(savedRow),
+    connectionState,
+    pendingRequestId: pendingReqRow?.id ?? null,
+    connectedMentorshipId: existingMentorshipRow?.id ?? null,
     lastVerifiedAt: row.lastVerifiedAt ? row.lastVerifiedAt.toISOString() : null,
     updatedAt: row.updatedAt.toISOString(),
   };

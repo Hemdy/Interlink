@@ -40,18 +40,18 @@ export interface UploadedMediaResult {
 
 const ACCEPT_MAP: Record<MediaAcceptKind, string> = {
   image: "image/jpeg,image/png,image/webp",
-  video: "video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov",
+  video: "video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v",
   document: "application/pdf,.pdf,.txt,.md,.docx",
   image_or_pdf: "image/jpeg,image/png,image/webp,application/pdf,.pdf",
-  all: "image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,application/pdf,.pdf,.txt,.md,.docx",
+  all: "image/jpeg,image/png,image/webp,video/mp4,video/webm,video/quicktime,video/x-m4v,application/pdf,.pdf,.txt,.md,.docx",
 };
 
 const HINT_MAP: Record<MediaAcceptKind, string> = {
   image: "JPEG, PNG, or WebP up to 10 MB",
-  video: "MP4, WebM, or MOV up to 25 MB",
+  video: "MP4, WebM, MOV, or M4V up to 25 MB",
   document: "PDF, TXT, MD, or DOCX up to 10 MB",
   image_or_pdf: "PDF, JPEG, PNG, or WebP up to 10 MB",
-  all: "Images, Videos (MP4/WebM up to 25 MB), or Documents (PDF/DOCX up to 10 MB)",
+  all: "Images, Videos (MP4/WebM/MOV up to 25 MB), or Documents (PDF/DOCX/TXT/MD up to 10 MB)",
 };
 
 export function formatFileSize(bytes: number): string {
@@ -63,7 +63,7 @@ export function formatFileSize(bytes: number): string {
 function detectCategory(file: File): "image" | "video" | "document" {
   const mime = file.type.toLowerCase();
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
-  if (mime.startsWith("video/") || ["mp4", "webm", "mov"].includes(ext)) return "video";
+  if (mime.startsWith("video/") || ["mp4", "webm", "mov", "m4v"].includes(ext)) return "video";
   if (mime.startsWith("image/") || ["jpg", "jpeg", "png", "webp"].includes(ext)) return "image";
   return "document";
 }
@@ -73,6 +73,7 @@ function uploadWithProgress(
   purpose: UploadPurpose,
   mentorshipId: string | null | undefined,
   onProgress: (percent: number) => void,
+  registerXhr?: (xhr: XMLHttpRequest | null) => void,
 ): Promise<UploadedMediaResult> {
   return new Promise((resolve, reject) => {
     const form = new FormData();
@@ -85,6 +86,8 @@ function uploadWithProgress(
     const xhr = new XMLHttpRequest();
     xhr.open("POST", "/api/v1/storage/upload");
     xhr.withCredentials = true;
+    xhr.timeout = 180_000;
+    registerXhr?.(xhr);
 
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
@@ -93,6 +96,7 @@ function uploadWithProgress(
     };
 
     xhr.onload = () => {
+      registerXhr?.(null);
       let json: {
         data?: {
           key: string;
@@ -127,13 +131,26 @@ function uploadWithProgress(
           fileName: json.data.fileName || file.name,
           category,
         });
+      } else if (xhr.status === 413) {
+        reject(new Error("File exceeds the server upload limit (25 MB max). Please choose or trim a smaller clip."));
       } else {
         reject(new Error(json.error?.message ?? `Upload failed (HTTP ${xhr.status}).`));
       }
     };
 
     xhr.onerror = () => {
-      reject(new Error("Network error while uploading file. Please retry."));
+      registerXhr?.(null);
+      reject(new Error("Network error while uploading file. Check your connection and retry."));
+    };
+
+    xhr.ontimeout = () => {
+      registerXhr?.(null);
+      reject(new Error("Upload timed out. Please retry with a stronger connection or trimmed clip."));
+    };
+
+    xhr.onabort = () => {
+      registerXhr?.(null);
+      reject(new Error("Upload cancelled."));
     };
 
     xhr.send(form);
@@ -149,8 +166,11 @@ export function MediaDropzone({
   openEditorOnSelect = false,
   compact = false,
   darkSurface = false,
+  largeVideoPreview = false,
+  initialResult = null,
   onUploaded,
   onRemoved,
+  onStatusChange,
 }: {
   label?: string;
   acceptKind?: MediaAcceptKind;
@@ -160,24 +180,42 @@ export function MediaDropzone({
   openEditorOnSelect?: boolean;
   compact?: boolean;
   darkSurface?: boolean;
+  largeVideoPreview?: boolean;
+  initialResult?: UploadedMediaResult | null;
   onUploaded: (result: UploadedMediaResult) => void;
   onRemoved?: () => void;
+  onStatusChange?: (status: "idle" | "uploading" | "uploaded" | "error") => void;
 }) {
   const inputId = useId();
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const activeXhrRef = useRef<XMLHttpRequest | null>(null);
 
   const [dragActive, setDragActive] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [localPreviewUrl, setLocalPreviewUrl] = useState<string | null>(null);
-  const [status, setStatus] = useState<"idle" | "uploading" | "uploaded" | "error">("idle");
-  const [progress, setProgress] = useState(0);
+  const [status, setStatus] = useState<"idle" | "uploading" | "uploaded" | "error">(
+    initialResult ? "uploaded" : "idle",
+  );
+  const [progress, setProgress] = useState(initialResult ? 100 : 0);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [uploadedResult, setUploadedResult] = useState<UploadedMediaResult | null>(null);
-  const [durationLabel, setDurationLabel] = useState<string | undefined>(undefined);
+  const [uploadedResult, setUploadedResult] = useState<UploadedMediaResult | null>(initialResult);
+  const [durationLabel, setDurationLabel] = useState<string | undefined>(
+    initialResult?.durationLabel,
+  );
 
   const [cropOpen, setCropOpen] = useState(false);
   const [videoEditorOpen, setVideoEditorOpen] = useState(false);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
+
+  useEffect(() => {
+    onStatusChange?.(status);
+  }, [onStatusChange, status]);
+
+  useEffect(() => {
+    return () => {
+      activeXhrRef.current?.abort();
+    };
+  }, []);
 
   useEffect(() => {
     if (!selectedFile) {
@@ -195,12 +233,29 @@ export function MediaDropzone({
   const activePreviewUrl = localPreviewUrl || uploadedResult?.signedUrl || uploadedResult?.url || null;
 
   function validateClientFile(file: File): string | null {
+    if (file.size <= 0) {
+      return "This file is empty (0 bytes). Please choose a valid file.";
+    }
     const category = detectCategory(file);
+    const mime = file.type.toLowerCase();
+    const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+    const supportedExts = new Set(["jpg", "jpeg", "png", "webp", "mp4", "webm", "mov", "m4v", "pdf", "txt", "md", "docx"]);
+    const isKnownMime =
+      mime.startsWith("image/") ||
+      mime.startsWith("video/") ||
+      mime === "application/pdf" ||
+      mime === "text/plain" ||
+      mime === "text/markdown" ||
+      mime === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+    if (!isKnownMime && !supportedExts.has(ext)) {
+      return "Unsupported file format. Please choose MP4, WebM, MOV, PDF, DOCX, TXT, MD, or an image.";
+    }
     if (acceptKind === "image" && category !== "image") {
       return "Please select a JPEG, PNG, or WebP image.";
     }
     if (acceptKind === "video" && category !== "video") {
-      return "Please select an MP4, WebM, or MOV video file.";
+      return "Please select an MP4, WebM, MOV, or M4V video file.";
     }
     if (acceptKind === "document" && category !== "document") {
       return "Please select a PDF, TXT, MD, or DOCX document.";
@@ -215,17 +270,26 @@ export function MediaDropzone({
           ? 25 * 1024 * 1024
           : 10 * 1024 * 1024;
     if (file.size > maxBytes) {
-      return `File exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB upload limit.`;
+      return `File (${formatFileSize(file.size)}) exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB upload limit.`;
     }
     return null;
   }
 
   async function startUpload(file: File, nextDurationLabel?: string) {
+    activeXhrRef.current?.abort();
     setErrorMsg(null);
     setStatus("uploading");
     setProgress(8);
     try {
-      const result = await uploadWithProgress(file, purpose, mentorshipId, setProgress);
+      const result = await uploadWithProgress(
+        file,
+        purpose,
+        mentorshipId,
+        setProgress,
+        (xhr) => {
+          activeXhrRef.current = xhr;
+        },
+      );
       const finalResult: UploadedMediaResult = {
         ...result,
         durationLabel: nextDurationLabel ?? durationLabel,
@@ -285,6 +349,7 @@ export function MediaDropzone({
   }
 
   function handleRemove() {
+    activeXhrRef.current?.abort();
     setSelectedFile(null);
     setUploadedResult(null);
     setStatus("idle");
@@ -293,6 +358,10 @@ export function MediaDropzone({
     setDurationLabel(undefined);
     onRemoved?.();
   }
+
+  const displayName = selectedFile?.name ?? uploadedResult?.fileName ?? "Uploaded file";
+  const displaySize = selectedFile?.size ?? uploadedResult?.size ?? 0;
+  const hasFileCard = Boolean(selectedFile || uploadedResult);
 
   const surfaceTextClass = darkSurface ? "text-white" : "text-interlink-ink";
   const mutedTextClass = darkSurface ? "text-white/60" : "text-interlink-muted";
@@ -321,7 +390,7 @@ export function MediaDropzone({
         className="sr-only"
       />
 
-      {!selectedFile ? (
+      {!hasFileCard ? (
         <div
           role="button"
           tabIndex={0}
@@ -371,143 +440,172 @@ export function MediaDropzone({
               : "border-interlink-border bg-interlink-surface text-interlink-ink shadow-subtle"
           }`}
         >
-          <div className="flex flex-wrap items-start gap-3">
-            {/* Inline Media Thumbnail / Preview */}
-            <div className="relative h-16 w-20 shrink-0 overflow-hidden rounded-xl bg-black/20">
-              {activeCategory === "image" && activePreviewUrl ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={activePreviewUrl}
-                  alt={selectedFile.name}
-                  className="h-full w-full object-cover"
-                />
-              ) : activeCategory === "video" && activePreviewUrl ? (
+          <div className="space-y-3">
+            {largeVideoPreview && activeCategory === "video" && activePreviewUrl && (
+              <div className="relative overflow-hidden rounded-xl bg-black">
                 <video
                   src={activePreviewUrl}
-                  muted
+                  controls
                   playsInline
-                  className="h-full w-full object-cover"
+                  preload="metadata"
+                  className="max-h-64 w-full object-contain"
                 />
-              ) : (
-                <div className="flex h-full w-full items-center justify-center bg-interlink-forest/10 text-interlink-forest">
-                  <FileText className="h-6 w-6" aria-hidden="true" />
-                </div>
-              )}
-              {activeCategory === "video" && durationLabel && (
-                <span className="absolute bottom-1 right-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                  {durationLabel}
-                </span>
-              )}
-            </div>
-
-            {/* Metadata + Progress + Status */}
-            <div className="min-w-0 flex-1">
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <p className={`truncate text-xs font-semibold ${surfaceTextClass}`}>
-                    {selectedFile.name}
-                  </p>
-                  <p className={`mt-0.5 flex items-center gap-1.5 text-[11px] ${mutedTextClass}`}>
-                    {activeCategory === "image" ? (
-                      <ImageIcon className="h-3 w-3" aria-hidden="true" />
-                    ) : activeCategory === "video" ? (
-                      <Film className="h-3 w-3" aria-hidden="true" />
-                    ) : (
-                      <FileText className="h-3 w-3" aria-hidden="true" />
-                    )}
-                    <span className="capitalize">{activeCategory}</span>
-                    <span>&middot;</span>
-                    <span>{formatFileSize(selectedFile.size)}</span>
-                  </p>
-                </div>
-
-                <span
-                  className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                    status === "uploaded"
-                      ? "bg-emerald-500/15 text-emerald-500 dark:text-emerald-300"
-                      : status === "error"
-                        ? "bg-red-500/15 text-red-500"
-                        : "bg-interlink-forest/15 text-interlink-forest"
-                  }`}
-                >
-                  {status === "uploaded" && <CheckCircle2 className="h-3 w-3" aria-hidden="true" />}
-                  {status === "uploading"
-                    ? `Uploading ${progress}%`
-                    : status === "uploaded"
-                      ? "Uploaded"
-                      : status === "error"
-                        ? "Failed"
-                        : "Ready"}
-                </span>
+                {durationLabel && (
+                  <span className="pointer-events-none absolute right-2 top-2 rounded-full bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white">
+                    {durationLabel}
+                  </span>
+                )}
               </div>
-
-              {status === "uploading" && (
-                <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-interlink-border/50">
-                  <div
-                    className="h-full bg-interlink-forest transition-all duration-200"
-                    style={{ width: `${progress}%` }}
-                  />
+            )}
+            <div className="flex flex-wrap items-start gap-3">
+              {/* Inline Media Thumbnail / Preview */}
+              {(!largeVideoPreview || activeCategory !== "video") && (
+                <div className="relative h-16 w-20 shrink-0 overflow-hidden rounded-xl bg-black/20">
+                  {activeCategory === "image" && activePreviewUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={activePreviewUrl}
+                      alt={displayName}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : activeCategory === "video" && activePreviewUrl ? (
+                    <video
+                      src={activePreviewUrl}
+                      muted
+                      playsInline
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center bg-interlink-forest/10 text-interlink-forest">
+                      <FileText className="h-6 w-6" aria-hidden="true" />
+                    </div>
+                  )}
+                  {activeCategory === "video" && durationLabel && (
+                    <span className="absolute bottom-1 right-1 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                      {durationLabel}
+                    </span>
+                  )}
                 </div>
               )}
 
-              {/* File Management Controls */}
-              <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                {activePreviewUrl && (
+              {/* Metadata + Progress + Status */}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className={`truncate text-xs font-semibold ${surfaceTextClass}`}>
+                      {displayName}
+                    </p>
+                    <p className={`mt-0.5 flex items-center gap-1.5 text-[11px] ${mutedTextClass}`}>
+                      {activeCategory === "image" ? (
+                        <ImageIcon className="h-3 w-3" aria-hidden="true" />
+                      ) : activeCategory === "video" ? (
+                        <Film className="h-3 w-3" aria-hidden="true" />
+                      ) : (
+                        <FileText className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      <span className="capitalize">{activeCategory}</span>
+                      <span>&middot;</span>
+                      <span>{formatFileSize(displaySize)}</span>
+                    </p>
+                  </div>
+
+                  <span
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                      status === "uploaded"
+                        ? "bg-emerald-500/15 text-emerald-500 dark:text-emerald-300"
+                        : status === "error"
+                          ? "bg-red-500/15 text-red-500"
+                          : "bg-interlink-forest/15 text-interlink-forest"
+                    }`}
+                  >
+                    {status === "uploaded" && <CheckCircle2 className="h-3 w-3" aria-hidden="true" />}
+                    {status === "uploading"
+                      ? `Uploading ${progress}%`
+                      : status === "uploaded"
+                        ? "Uploaded"
+                        : status === "error"
+                          ? "Failed"
+                          : "Ready"}
+                  </span>
+                </div>
+
+                {status === "uploading" && (
+                  <div className="mt-2 flex items-center gap-2">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-interlink-border/50">
+                      <div
+                        className="h-full bg-interlink-forest transition-all duration-200"
+                        style={{ width: `${progress}%` }}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => activeXhrRef.current?.abort()}
+                      className="shrink-0 text-[11px] font-medium text-red-500 hover:underline"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                )}
+
+                {/* File Management Controls */}
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  {activePreviewUrl && (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewModalOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-full border border-interlink-border/80 bg-interlink-app-bg/70 px-2.5 py-1 text-[11px] font-medium text-interlink-ink transition-colors hover:border-interlink-forest hover:text-interlink-forest dark:border-white/15 dark:bg-white/[0.08] dark:text-white/90"
+                    >
+                      <Eye className="h-3 w-3" aria-hidden="true" /> Preview
+                    </button>
+                  )}
+
+                  {activeCategory === "image" && selectedFile && (
+                    <button
+                      type="button"
+                      onClick={() => setCropOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-full border border-interlink-border/80 bg-interlink-app-bg/70 px-2.5 py-1 text-[11px] font-medium text-interlink-ink transition-colors hover:border-interlink-forest hover:text-interlink-forest dark:border-white/15 dark:bg-white/[0.08] dark:text-white/90"
+                    >
+                      <Crop className="h-3 w-3" aria-hidden="true" /> Edit / Crop
+                    </button>
+                  )}
+
+                  {activeCategory === "video" && selectedFile && (
+                    <button
+                      type="button"
+                      onClick={() => setVideoEditorOpen(true)}
+                      className="inline-flex items-center gap-1 rounded-full border border-interlink-border/80 bg-interlink-app-bg/70 px-2.5 py-1 text-[11px] font-medium text-interlink-ink transition-colors hover:border-interlink-forest hover:text-interlink-forest dark:border-white/15 dark:bg-white/[0.08] dark:text-white/90"
+                    >
+                      <Scissors className="h-3 w-3" aria-hidden="true" /> Trim &amp; Crop
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={() => setPreviewModalOpen(true)}
+                    onClick={() => inputRef.current?.click()}
                     className="inline-flex items-center gap-1 rounded-full border border-interlink-border/80 bg-interlink-app-bg/70 px-2.5 py-1 text-[11px] font-medium text-interlink-ink transition-colors hover:border-interlink-forest hover:text-interlink-forest dark:border-white/15 dark:bg-white/[0.08] dark:text-white/90"
                   >
-                    <Eye className="h-3 w-3" aria-hidden="true" /> Preview
+                    <RefreshCw className="h-3 w-3" aria-hidden="true" /> Replace
                   </button>
-                )}
 
-                {activeCategory === "image" && (
                   <button
                     type="button"
-                    onClick={() => setCropOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-full border border-interlink-border/80 bg-interlink-app-bg/70 px-2.5 py-1 text-[11px] font-medium text-interlink-ink transition-colors hover:border-interlink-forest hover:text-interlink-forest dark:border-white/15 dark:bg-white/[0.08] dark:text-white/90"
+                    onClick={handleRemove}
+                    className="inline-flex items-center gap-1 rounded-full border border-red-500/25 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-600 transition-colors hover:bg-red-500/20 dark:text-red-300"
                   >
-                    <Crop className="h-3 w-3" aria-hidden="true" /> Edit / Crop
+                    <Trash2 className="h-3 w-3" aria-hidden="true" /> Remove
                   </button>
-                )}
 
-                {activeCategory === "video" && (
-                  <button
-                    type="button"
-                    onClick={() => setVideoEditorOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-full border border-interlink-border/80 bg-interlink-app-bg/70 px-2.5 py-1 text-[11px] font-medium text-interlink-ink transition-colors hover:border-interlink-forest hover:text-interlink-forest dark:border-white/15 dark:bg-white/[0.08] dark:text-white/90"
-                  >
-                    <Scissors className="h-3 w-3" aria-hidden="true" /> Trim &amp; Crop
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => inputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-full border border-interlink-border/80 bg-interlink-app-bg/70 px-2.5 py-1 text-[11px] font-medium text-interlink-ink transition-colors hover:border-interlink-forest hover:text-interlink-forest dark:border-white/15 dark:bg-white/[0.08] dark:text-white/90"
-                >
-                  <RefreshCw className="h-3 w-3" aria-hidden="true" /> Replace
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleRemove}
-                  className="inline-flex items-center gap-1 rounded-full border border-red-500/25 bg-red-500/10 px-2.5 py-1 text-[11px] font-medium text-red-600 transition-colors hover:bg-red-500/20 dark:text-red-300"
-                >
-                  <Trash2 className="h-3 w-3" aria-hidden="true" /> Remove
-                </button>
-
-                {status === "error" && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => void startUpload(selectedFile)}
-                    className="h-6 px-2.5 text-[11px]"
-                  >
-                    Retry
-                  </Button>
-                )}
+                  {status === "error" && selectedFile && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => void startUpload(selectedFile)}
+                      className="h-6 px-2.5 text-[11px]"
+                    >
+                      Retry
+                    </Button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -556,17 +654,17 @@ export function MediaDropzone({
       <Modal
         open={previewModalOpen && Boolean(activePreviewUrl)}
         onClose={() => setPreviewModalOpen(false)}
-        title={selectedFile?.name ?? "File Preview"}
+        title={displayName}
         maxWidthClass="max-w-2xl"
       >
         <div className="bg-interlink-surface p-5 text-interlink-ink">
           <div className="mb-3 flex items-center justify-between gap-3">
             <h3 className="truncate font-display text-base font-semibold">
-              {selectedFile?.name ?? "Uploaded File"}
+              {displayName}
             </h3>
-            {selectedFile && (
+            {displaySize > 0 && (
               <span className="shrink-0 text-xs text-interlink-muted">
-                {formatFileSize(selectedFile.size)}
+                {formatFileSize(displaySize)}
               </span>
             )}
           </div>
@@ -576,7 +674,7 @@ export function MediaDropzone({
               // eslint-disable-next-line @next/next/no-img-element
               <img
                 src={activePreviewUrl}
-                alt={selectedFile?.name ?? "Preview"}
+                alt={displayName}
                 className="mx-auto max-h-[65vh] w-auto object-contain"
               />
             ) : activeCategory === "video" && activePreviewUrl ? (
@@ -589,17 +687,17 @@ export function MediaDropzone({
               />
             ) : activePreviewUrl &&
               (selectedFile?.type === "application/pdf" ||
-                selectedFile?.name.toLowerCase().endsWith(".pdf") ||
+                displayName.toLowerCase().endsWith(".pdf") ||
                 selectedFile?.type.startsWith("text/")) ? (
               <iframe
                 src={activePreviewUrl}
-                title={selectedFile?.name ?? "Document preview"}
+                title={displayName}
                 className="h-[65vh] w-full bg-white"
               />
             ) : (
               <div className="flex flex-col items-center justify-center bg-interlink-app-bg p-10 text-center text-interlink-ink">
                 <FileText className="h-10 w-10 text-interlink-forest" />
-                <p className="mt-3 text-sm font-semibold">{selectedFile?.name}</p>
+                <p className="mt-3 text-sm font-semibold">{displayName}</p>
                 <p className="mt-1 text-xs text-interlink-muted">
                   Ready to submit. Inline browser preview supports PDF, images, and videos.
                 </p>

@@ -11,7 +11,6 @@ import {
   ChevronUp,
   GitCompareArrows,
   Loader2,
-  Plus,
   RotateCcw,
   Search,
   ShieldCheck,
@@ -30,6 +29,7 @@ import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
 import { resolveAvatarSrc, UserAvatar } from "@/components/ui/UserAvatar";
 import { useAuthModal } from "@/features/auth/ui/AuthModalProvider";
+import { ConnectMentorControl } from "./ConnectMentorControl";
 
 interface IndustryOption {
   id: string;
@@ -249,7 +249,7 @@ export function MentorDirectoryClient({
                 Picked for Your Goals
               </h2>
             </div>
-            <span className="text-[11px] font-medium text-interlink-muted">Swipe on mobile &rarr;</span>
+            {/* <span className="text-[11px] font-medium text-interlink-muted">Swipe on mobile &rarr;</span> */}
           </div>
           <div className="flex gap-4 overflow-x-auto pb-2 snap-x snap-mandatory no-scrollbar md:grid md:grid-cols-3 md:overflow-visible md:pb-0">
             {recommendedMentors.slice(0, 3).map((mentor) => (
@@ -291,12 +291,11 @@ export function MentorDirectoryClient({
                   >
                     View Profile &rarr;
                   </Link>
-                  <Link
-                    href={`/mentors/${mentor.userId}#request`}
-                    className="text-xs font-semibold text-interlink-muted hover:text-interlink-forest"
-                  >
-                    Connect
-                  </Link>
+                  <ConnectMentorControl
+                    mentor={mentor}
+                    viewerUserId={user?.id ?? null}
+                    variant="link"
+                  />
                 </div>
               </Card>
             ))}
@@ -912,17 +911,11 @@ export function MentorDirectoryClient({
                       </Link>
                     </div>
 
-                    <Link
-                      href={`/mentors/${mentor.userId}#request`}
-                      className={`inline-flex items-center gap-1 rounded-full px-4 py-2 text-xs font-semibold transition-all active:scale-[0.97] focus-ring ${
-                        isFull
-                          ? "bg-white/15 text-white hover:bg-white/25"
-                          : "bg-white text-[#0e1e15] shadow-[0_6px_18px_rgba(0,0,0,0.28)] hover:bg-emerald-50"
-                      }`}
-                    >
-                      <span>{isFull ? "Details" : "Connect"}</span>
-                      {!isFull && <Plus className="h-3.5 w-3.5 stroke-[2.5]" aria-hidden="true" />}
-                    </Link>
+                    <ConnectMentorControl
+                      mentor={mentor}
+                      viewerUserId={user?.id ?? null}
+                      variant="card"
+                    />
                   </div>
                 </div>
               </article>

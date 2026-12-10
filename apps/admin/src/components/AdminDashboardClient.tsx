@@ -4,7 +4,6 @@ import React, { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { formatCurrencyFromCents, formatDateTime } from "@interlink/utils";
 import {
-  MEMBERSHIP_TIERS,
   SUBSCRIPTION_STATUSES,
   type MembershipTier,
   type SubscriptionPlanDefinition,
@@ -26,7 +25,16 @@ import {
   Sun,
   Users,
 } from "lucide-react";
+import type { AdminModerationContentItem } from "@/lib/admin-data";
 import type { AdminSessionUser } from "@/lib/auth";
+import { ContentModerationPanel } from "./ContentModerationPanel";
+import { ContentReviewModal } from "./ContentReviewModal";
+import {
+  ModerationActionModal,
+  type PendingModerationAction,
+} from "./ModerationActionModal";
+import { UserProfileModal } from "./UserProfileModal";
+import { UsersManagementPanel } from "./UsersManagementPanel";
 
 type OverviewData = Awaited<ReturnType<typeof import("@/lib/admin-data").loadAdminOverviewData>>;
 
@@ -64,9 +72,6 @@ export function AdminDashboardClient({
   const [planFeaturesText, setPlanFeaturesText] = useState("");
   const [savingPlan, setSavingPlan] = useState(false);
 
-  // Users / Subscriptions search
-  const [userSearch, setUserSearch] = useState("");
-
   // Organisations form + member assign
   const [newOrgName, setNewOrgName] = useState("");
   const [newOrgEmail, setNewOrgEmail] = useState("");
@@ -81,8 +86,13 @@ export function AdminDashboardClient({
   const [refundReason, setRefundReason] = useState("");
   const [processingRefund, setProcessingRefund] = useState(false);
 
-  // Category creation
+  // Category creation & Moderation Modals
   const [newCategory, setNewCategory] = useState("");
+  const [selectedUserId, setSelectedUserId] = useState<string | null>(null);
+  const [userDetailRefreshToken, setUserDetailRefreshToken] = useState(0);
+  const [reviewItem, setReviewItem] = useState<AdminModerationContentItem | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingModerationAction | null>(null);
+  const [submittingModeration, setSubmittingModeration] = useState(false);
 
   function toggleTheme() {
     const next = !darkMode;
@@ -179,19 +189,67 @@ export function AdminDashboardClient({
 
   async function updateUserAccount(
     userId: string,
-    patch: { status?: "active" | "suspended" | "deactivated"; isFeaturedMentor?: boolean },
+    patch: {
+      status?: "active" | "suspended" | "deactivated";
+      isFeaturedMentor?: boolean;
+      reason?: string;
+    },
   ) {
     const res = await fetch(`/api/admin/users/${userId}/status`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(patch),
     });
+    const json = (await res.json().catch(() => ({}))) as { error?: string };
     if (!res.ok) {
-      setNotice({ kind: "err", text: "Failed to update user record." });
-      return;
+      setNotice({ kind: "err", text: json.error || "Failed to update user record." });
+      return false;
     }
-    setNotice({ kind: "ok", text: "Account updated." });
+    setNotice({ kind: "ok", text: "Account updated cleanly." });
     await refreshOverview();
+    setUserDetailRefreshToken((n) => n + 1);
+    return true;
+  }
+
+  async function confirmModerationAction(reason: string) {
+    if (!pendingAction) return;
+    setSubmittingModeration(true);
+    setNotice(null);
+    try {
+      if (pendingAction.kind === "suspend_user" || pendingAction.kind === "reactivate_user") {
+        const nextStatus = pendingAction.kind === "suspend_user" ? "suspended" : "active";
+        const ok = await updateUserAccount(pendingAction.userId, {
+          status: nextStatus,
+          reason,
+        });
+        if (ok) setPendingAction(null);
+        return;
+      }
+
+      const res = await fetch(
+        `/api/admin/content/${pendingAction.contentType}/${pendingAction.contentId}`,
+        {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ reason }),
+        },
+      );
+      const json = (await res.json().catch(() => ({}))) as { error?: string };
+      if (!res.ok) {
+        setNotice({ kind: "err", text: json.error || "Unable to remove content." });
+        return;
+      }
+      setNotice({
+        kind: "ok",
+        text: `Removed "${pendingAction.title}" and logged moderation reason.`,
+      });
+      setPendingAction(null);
+      setReviewItem(null);
+      await refreshOverview();
+      setUserDetailRefreshToken((n) => n + 1);
+    } finally {
+      setSubmittingModeration(false);
+    }
   }
 
   async function createOrganisation(e: React.FormEvent) {
@@ -348,17 +406,6 @@ export function AdminDashboardClient({
     }
   }
 
-  const filteredUsers = useMemo(() => {
-    const q = userSearch.trim().toLowerCase();
-    if (!q) return data.users;
-    return data.users.filter(
-      (u) =>
-        `${u.firstName} ${u.lastName}`.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        u.planSlug.includes(q),
-    );
-  }, [data.users, userSearch]);
-
   // Group eligible unsettled completed transactions by mentor for payouts runner
   const unsettledByMentor = useMemo(() => {
     const groups = new Map<
@@ -445,11 +492,11 @@ export function AdminDashboardClient({
             [
               { id: "analytics", label: "Revenue Analytics", icon: BarChart3 },
               { id: "plans", label: "Plans & Pricing", icon: Sparkles },
-              { id: "users", label: "Subscriptions & Users", icon: Users },
+              { id: "users", label: "Users", icon: Users },
               { id: "organisations", label: "Organisations", icon: Building2 },
               { id: "transactions", label: "Transactions & Refunds", icon: CreditCard },
               { id: "payouts", label: "Mentor Payouts", icon: Landmark },
-              { id: "moderation", label: "Trust & Governance", icon: ShieldAlert },
+              { id: "moderation", label: "Content Moderation", icon: ShieldAlert },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -722,126 +769,17 @@ export function AdminDashboardClient({
           </div>
         )}
 
-        {/* TAB 3: SUBSCRIPTIONS & USERS */}
+        {/* TAB 3: DEDICATED USERS MODULE (MENTORS / MENTEES / PROFILES) */}
         {activeTab === "users" && (
-          <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-display text-base font-semibold">
-                Accounts, Plans &amp; Featured Mentors ({filteredUsers.length})
-              </h2>
-              <input
-                type="search"
-                placeholder="Search by name, email, or tier..."
-                value={userSearch}
-                onChange={(e) => setUserSearch(e.target.value)}
-                className="w-full max-w-xs rounded-full border border-interlink-border bg-interlink-surface px-4 py-2 text-xs"
-              />
-            </div>
-
-            <div className="overflow-x-auto rounded-2xl border border-interlink-border bg-interlink-surface shadow-subtle">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-interlink-border text-interlink-muted">
-                    <th className="p-3 font-semibold">Member</th>
-                    <th className="p-3 font-semibold">Roles</th>
-                    <th className="p-3 font-semibold">Plan</th>
-                    <th className="p-3 font-semibold">Sub Status</th>
-                    <th className="p-3 font-semibold">Mentor Spot</th>
-                    <th className="p-3 font-semibold">Account</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-interlink-border/60">
-                  {filteredUsers.map((u) => (
-                    <tr key={u.id}>
-                      <td className="p-3">
-                        <p className="font-semibold text-interlink-ink">
-                          {u.firstName} {u.lastName}
-                        </p>
-                        <p className="text-[11px] text-interlink-muted">{u.email}</p>
-                      </td>
-                      <td className="p-3 text-interlink-muted">{u.roles.join(", ")}</td>
-                      <td className="p-3">
-                        <select
-                          value={u.planSlug}
-                          onChange={(e) =>
-                            void updateUserSubscription(
-                              u.id,
-                              e.target.value as MembershipTier,
-                              u.subscriptionStatus as SubscriptionStatus,
-                            )
-                          }
-                          className="rounded-lg border border-interlink-border bg-interlink-app-bg px-2 py-1 text-xs"
-                        >
-                          {MEMBERSHIP_TIERS.map((tier) => (
-                            <option key={tier} value={tier}>
-                              {tier}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="p-3">
-                        <select
-                          value={u.subscriptionStatus}
-                          onChange={(e) =>
-                            void updateUserSubscription(
-                              u.id,
-                              u.planSlug as MembershipTier,
-                              e.target.value as SubscriptionStatus,
-                            )
-                          }
-                          className="rounded-lg border border-interlink-border bg-interlink-app-bg px-2 py-1 text-xs"
-                        >
-                          {SUBSCRIPTION_STATUSES.map((st) => (
-                            <option key={st} value={st}>
-                              {st}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="p-3">
-                        {u.isMentor ? (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void updateUserAccount(u.id, {
-                                isFeaturedMentor: !u.isFeaturedMentor,
-                              })
-                            }
-                            className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                              u.isFeaturedMentor
-                                ? "bg-amber-500/20 text-amber-600 dark:text-amber-300"
-                                : "border border-interlink-border text-interlink-muted"
-                            }`}
-                          >
-                            {u.isFeaturedMentor ? "Featured ★" : "Standard"}
-                          </button>
-                        ) : (
-                          <span className="text-interlink-muted">—</span>
-                        )}
-                      </td>
-                      <td className="p-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void updateUserAccount(u.id, {
-                              status: u.status === "active" ? "suspended" : "active",
-                            })
-                          }
-                          className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
-                            u.status === "active"
-                              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
-                              : "bg-rose-500/15 text-rose-500"
-                          }`}
-                        >
-                          {u.status}
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+          <UsersManagementPanel
+            users={data.users}
+            onOpenProfile={(userId) => setSelectedUserId(userId)}
+            onTriggerAction={(action) => setPendingAction(action)}
+            onUpdateSubscription={updateUserSubscription}
+            onToggleFeatured={async (userId, nextFeatured) => {
+              await updateUserAccount(userId, { isFeaturedMentor: nextFeatured });
+            }}
+          />
         )}
 
         {/* TAB 4: ORGANISATIONS */}
@@ -1151,117 +1089,63 @@ export function AdminDashboardClient({
           </div>
         )}
 
-        {/* TAB 7: MODERATION & GOVERNANCE */}
+        {/* TAB 7: CONTENT MODERATION & GOVERNANCE */}
         {activeTab === "moderation" && (
-          <div className="grid gap-6 lg:grid-cols-2">
-            <div className="rounded-2xl border border-interlink-border bg-interlink-surface p-5 shadow-subtle">
-              <h2 className="font-display text-base font-semibold">
-                Pending Mentor Verifications ({data.pendingVerifications.length})
-              </h2>
-              <div className="mt-4 space-y-3">
-                {data.pendingVerifications.length === 0 ? (
-                  <p className="text-xs text-interlink-muted">No pending mentor reviews.</p>
-                ) : (
-                  data.pendingVerifications.map((v) => (
-                    <div
-                      key={v.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-interlink-border bg-interlink-app-bg p-3 text-xs"
-                    >
-                      <div>
-                        <p className="font-semibold text-interlink-ink">
-                          {v.firstName} {v.lastName}
-                        </p>
-                        <p className="text-interlink-muted">
-                          {v.currentPosition} · {v.yearsOfExperience} yrs exp
-                        </p>
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void updateVerification(v.id, "verified")}
-                          className="rounded-full bg-interlink-forest px-3 py-1 font-semibold text-white"
-                        >
-                          Verify
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void updateVerification(v.id, "rejected")}
-                          className="rounded-full border border-rose-500/30 px-3 py-1 font-semibold text-rose-500"
-                        >
-                          Reject
-                        </button>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-
-            <div className="space-y-6">
-              <div className="rounded-2xl border border-interlink-border bg-interlink-surface p-5 shadow-subtle">
-                <h2 className="font-display text-base font-semibold">
-                  Open Safety Reports ({data.pendingReports.length})
-                </h2>
-                <div className="mt-4 space-y-3">
-                  {data.pendingReports.length === 0 ? (
-                    <p className="text-xs text-interlink-muted">No open reports.</p>
-                  ) : (
-                    data.pendingReports.map((r) => (
-                      <div
-                        key={r.id}
-                        className="rounded-xl border border-interlink-border bg-interlink-app-bg p-3 text-xs"
-                      >
-                        <p className="font-semibold capitalize text-interlink-ink">
-                          {r.reason.replace("_", " ")}
-                        </p>
-                        <p className="mt-1 text-interlink-muted">{r.description}</p>
-                        <div className="mt-2.5 flex gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void resolveReport(r.id, "resolved")}
-                            className="rounded-full bg-interlink-forest px-3 py-1 font-semibold text-white"
-                          >
-                            Resolve
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => void resolveReport(r.id, "dismissed")}
-                            className="rounded-full border border-interlink-border px-3 py-1 font-semibold"
-                          >
-                            Dismiss
-                          </button>
-                        </div>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-interlink-border bg-interlink-surface p-5 shadow-subtle">
-                <h2 className="font-display text-base font-semibold">
-                  Industry Categories ({data.industries.length})
-                </h2>
-                <form onSubmit={addCategory} className="mt-3 flex gap-2">
-                  <input
-                    type="text"
-                    required
-                    placeholder="New industry (e.g., CleanTech)"
-                    value={newCategory}
-                    onChange={(e) => setNewCategory(e.target.value)}
-                    className="flex-1 rounded-xl border border-interlink-border bg-interlink-app-bg px-3 py-1.5 text-xs"
-                  />
-                  <button
-                    type="submit"
-                    className="rounded-full bg-interlink-forest px-4 py-1.5 text-xs font-semibold text-white"
-                  >
-                    Add
-                  </button>
-                </form>
-              </div>
-            </div>
-          </div>
+          <ContentModerationPanel
+            publishedContent={data.publishedContent}
+            moderationLogs={data.moderationLogs}
+            pendingVerifications={data.pendingVerifications}
+            pendingReports={data.pendingReports}
+            industriesCount={data.industries.length}
+            newCategory={newCategory}
+            onChangeNewCategory={setNewCategory}
+            onAddCategory={addCategory}
+            onUpdateVerification={updateVerification}
+            onResolveReport={resolveReport}
+            onReviewContent={(item) => setReviewItem(item)}
+            onInspectAuthor={(authorId) => setSelectedUserId(authorId)}
+            onTriggerAction={(action) => setPendingAction(action)}
+          />
         )}
       </main>
+
+      <UserProfileModal
+        userId={selectedUserId}
+        refreshToken={userDetailRefreshToken}
+        webAppUrl={webAppUrl}
+        onClose={() => setSelectedUserId(null)}
+        onReviewContent={(item) => setReviewItem(item)}
+        onTriggerAction={(action) => setPendingAction(action)}
+        onToggleFeatured={async (userId, nextFeatured) => {
+          await updateUserAccount(userId, { isFeaturedMentor: nextFeatured });
+        }}
+      />
+
+      <ContentReviewModal
+        item={reviewItem}
+        webAppUrl={webAppUrl}
+        onClose={() => setReviewItem(null)}
+        onInspectAuthor={(authorId) => {
+          setReviewItem(null);
+          setSelectedUserId(authorId);
+        }}
+        onRequestRemove={(item) =>
+          setPendingAction({
+            kind: "remove_content",
+            contentId: item.id,
+            contentType: item.contentType,
+            title: item.title || item.kindLabel,
+            authorName: item.authorName,
+          })
+        }
+      />
+
+      <ModerationActionModal
+        pending={pendingAction}
+        submitting={submittingModeration}
+        onClose={() => setPendingAction(null)}
+        onConfirm={confirmModerationAction}
+      />
     </div>
   );
 }

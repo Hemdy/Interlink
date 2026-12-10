@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { Badge } from "@/components/ui/Card";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { ConnectMentorControl } from "@/features/discovery/ui/ConnectMentorControl";
 import { hasExtendedEventDetails } from "@/features/events/domain/eventDetails";
 
 const MENTORS_PER_VIEW_GROUP = 4;
@@ -161,12 +162,7 @@ export function MentorDiscoveryCarousel({
                     </p>
                   </Link>
 
-                  <Link
-                    href={`/mentors/${mentor.userId}#request`}
-                    className="mt-3 inline-flex w-full items-center justify-center rounded-full bg-interlink-forest px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-interlink-forest-hover"
-                  >
-                    Connect
-                  </Link>
+                  <ConnectMentorControl mentor={mentor} variant="carousel" />
                 </div>
               );
             })}

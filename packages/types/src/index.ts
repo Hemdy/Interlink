@@ -496,6 +496,49 @@ export interface SessionUser {
   onboardingCompleted: boolean;
 }
 
+export type MentorConnectionState =
+  | "available"
+  | "pending_request"
+  | "connected"
+  | "capacity_reached"
+  | "unavailable"
+  | "self";
+
+export const MENTOR_CONNECTION_TOASTS = {
+  pending_request: "Mentorship request already sent. Awaiting acceptance.",
+  connected: "This is your mentor.",
+  capacity_reached: "This mentor has reached their maximum mentee capacity.",
+  unavailable: "This mentor is not currently accepting new mentorship requests.",
+  self: "You cannot send a mentorship request to yourself.",
+} as const;
+
+export function resolveMentorConnectionState(params: {
+  viewerUserId?: string | null;
+  mentorUserId: string;
+  availabilityStatus: string;
+  activeMenteeCount: number;
+  maximumMentees: number;
+  isPendingRequest: boolean;
+  isConnected: boolean;
+}): MentorConnectionState {
+  if (params.viewerUserId && params.viewerUserId === params.mentorUserId) {
+    return "self";
+  }
+  if (params.isConnected) {
+    return "connected";
+  }
+  if (params.isPendingRequest) {
+    return "pending_request";
+  }
+  if (params.availabilityStatus !== "accepting") {
+    return "unavailable";
+  }
+  if (params.activeMenteeCount >= params.maximumMentees) {
+    return "capacity_reached";
+  }
+  return "available";
+}
+
 export interface PublicMentorSummary {
   userId: string;
   firstName: string;
@@ -534,6 +577,8 @@ export interface PublicMentorSummary {
   location: string | null;
   updatedAt: string;
   isSaved?: boolean;
+  connectionState?: MentorConnectionState;
+  connectedMentorshipId?: string | null;
   matchScore?: number;
   matchReasons?: string[];
 }

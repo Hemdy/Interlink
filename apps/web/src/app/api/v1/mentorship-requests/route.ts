@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, inArray, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, or } from "drizzle-orm";
 import {
   getDb,
   mentorProfiles,
@@ -11,7 +11,7 @@ import {
   users,
 } from "@interlink/database";
 import { hasEntitlement, resolveMentorCommissionBps, resolveUserEntitlements } from "@interlink/billing";
-import { calculateCommissionSplit } from "@interlink/types";
+import { calculateCommissionSplit, MENTOR_CONNECTION_TOASTS } from "@interlink/types";
 import { convertCentsBetweenCurrencies, formatCurrencyFromCents } from "@interlink/utils";
 import { createMentorshipRequestSchema } from "@interlink/validation";
 import { apiError, created, ensureDatabaseConfigured, ok, parseBody } from "@/lib/api/http";
@@ -77,82 +77,79 @@ export async function POST(request: Request) {
 
   const data = parsed.data;
   if (data.mentorId === user.id) {
-    return apiError("You cannot submit a mentorship request to yourself.", 400);
+    return apiError(MENTOR_CONNECTION_TOASTS.self, 400);
   }
 
   const db = getDb();
 
-  // Check block list
-  const [blocked] = await db
-    .select()
-    .from(userBlocks)
-    .where(
-      or(
-        and(eq(userBlocks.blockerId, data.mentorId), eq(userBlocks.blockedUserId, user.id)),
-        and(eq(userBlocks.blockerId, user.id), eq(userBlocks.blockedUserId, data.mentorId)),
-      ),
-    )
-    .limit(1);
+  // Parallel guard checks: block list, mentor profile, existing relationship, existing pending request, active capacity
+  const [[blocked], [mentorProfile], [existingRelationship], [existingPending], [activeCapacityRow]] =
+    await Promise.all([
+      db
+        .select({ blockerId: userBlocks.blockerId })
+        .from(userBlocks)
+        .where(
+          or(
+            and(eq(userBlocks.blockerId, data.mentorId), eq(userBlocks.blockedUserId, user.id)),
+            and(eq(userBlocks.blockerId, user.id), eq(userBlocks.blockedUserId, data.mentorId)),
+          ),
+        )
+        .limit(1),
+      db
+        .select()
+        .from(mentorProfiles)
+        .where(eq(mentorProfiles.userId, data.mentorId))
+        .limit(1),
+      db
+        .select({ id: mentorships.id })
+        .from(mentorships)
+        .where(
+          and(
+            eq(mentorships.menteeId, user.id),
+            eq(mentorships.mentorId, data.mentorId),
+            inArray(mentorships.status, ["active", "paused"]),
+          ),
+        )
+        .limit(1),
+      db
+        .select({ id: mentorshipRequests.id })
+        .from(mentorshipRequests)
+        .where(
+          and(
+            eq(mentorshipRequests.menteeId, user.id),
+            eq(mentorshipRequests.mentorId, data.mentorId),
+            inArray(mentorshipRequests.status, ["pending", "info_requested"]),
+          ),
+        )
+        .limit(1),
+      db
+        .select({ total: count() })
+        .from(mentorships)
+        .where(and(eq(mentorships.mentorId, data.mentorId), eq(mentorships.status, "active"))),
+    ]);
 
   if (blocked) {
     return apiError("Unable to send a mentorship request to this user.", 403);
   }
 
-  // Check mentor exists and is accepting
-  const [mentorProfile] = await db
-    .select()
-    .from(mentorProfiles)
-    .where(eq(mentorProfiles.userId, data.mentorId))
-    .limit(1);
-
   if (!mentorProfile) {
     return apiError("Selected mentor profile was not found.", 404);
   }
 
-  if (mentorProfile.availabilityStatus !== "accepting") {
-    return apiError("This mentor is not currently accepting new mentorship requests.", 409);
+  if (existingRelationship) {
+    return apiError(MENTOR_CONNECTION_TOASTS.connected, 409);
   }
-
-  const [activeCapacityRow] = await db
-    .select({ total: count() })
-    .from(mentorships)
-    .where(and(eq(mentorships.mentorId, data.mentorId), eq(mentorships.status, "active")));
-
-  if (Number(activeCapacityRow?.total ?? 0) >= mentorProfile.maximumMentees) {
-    return apiError("This mentor has reached their maximum active mentee capacity.", 409);
-  }
-
-  // Prevent duplicate active requests or relationships
-  const [existingPending] = await db
-    .select({ id: mentorshipRequests.id })
-    .from(mentorshipRequests)
-    .where(
-      and(
-        eq(mentorshipRequests.menteeId, user.id),
-        eq(mentorshipRequests.mentorId, data.mentorId),
-        inArray(mentorshipRequests.status, ["pending", "info_requested"]),
-      ),
-    )
-    .limit(1);
 
   if (existingPending) {
-    return apiError("You already have an open mentorship request with this mentor.", 409);
+    return apiError(MENTOR_CONNECTION_TOASTS.pending_request, 409);
   }
 
-  const [existingRelationship] = await db
-    .select({ id: mentorships.id })
-    .from(mentorships)
-    .where(
-      and(
-        eq(mentorships.menteeId, user.id),
-        eq(mentorships.mentorId, data.mentorId),
-        inArray(mentorships.status, ["active", "paused"]),
-      ),
-    )
-    .limit(1);
+  if (mentorProfile.availabilityStatus !== "accepting") {
+    return apiError(MENTOR_CONNECTION_TOASTS.unavailable, 409);
+  }
 
-  if (existingRelationship) {
-    return apiError("You already have an active mentorship relationship with this mentor.", 409);
+  if (Number(activeCapacityRow?.total ?? 0) >= mentorProfile.maximumMentees) {
+    return apiError(MENTOR_CONNECTION_TOASTS.capacity_reached, 409);
   }
 
   const billingCadence = data.billingCadence ?? "free";
@@ -229,6 +226,25 @@ export async function POST(request: Request) {
 
   if (!createdReq) {
     return apiError("Failed to create mentorship request.", 500);
+  }
+
+  // Race-condition safety: if two concurrent requests slipped through simultaneously,
+  // retain only the earliest open request and reject the duplicate before any payment row is created.
+  const openRows = await db
+    .select({ id: mentorshipRequests.id })
+    .from(mentorshipRequests)
+    .where(
+      and(
+        eq(mentorshipRequests.menteeId, user.id),
+        eq(mentorshipRequests.mentorId, data.mentorId),
+        inArray(mentorshipRequests.status, ["pending", "info_requested"]),
+      ),
+    )
+    .orderBy(asc(mentorshipRequests.createdAt));
+
+  if (openRows.length > 1 && openRows[0]?.id !== createdReq.id) {
+    await db.delete(mentorshipRequests).where(eq(mentorshipRequests.id, createdReq.id));
+    return apiError(MENTOR_CONNECTION_TOASTS.pending_request, 409);
   }
 
   let createdTransaction = null;

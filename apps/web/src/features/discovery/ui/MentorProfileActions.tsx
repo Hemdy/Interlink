@@ -1,13 +1,19 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Bookmark, Flag, ShieldAlert, Sparkles } from "lucide-react";
-import type { BillingCadence, MentorshipPricingMode, SessionUser } from "@interlink/types";
+import { Bookmark, CheckCircle2, Clock, Flag, ShieldAlert, Sparkles } from "lucide-react";
+import type {
+  BillingCadence,
+  MentorConnectionState,
+  MentorshipPricingMode,
+  SessionUser,
+} from "@interlink/types";
 import {
   BASIC_COMMISSION_BPS,
   calculateCommissionSplit,
+  MENTOR_CONNECTION_TOASTS,
   REPORT_REASONS,
 } from "@interlink/types";
 import { formatCurrencyFromCents } from "@interlink/utils";
@@ -23,6 +29,8 @@ export function MentorProfileActions({
   mentorName,
   initialSaved,
   canRequest,
+  connectionState: initialConnectionState,
+  connectedMentorshipId = null,
   user,
   pricing,
   commissionBps = BASIC_COMMISSION_BPS,
@@ -33,6 +41,8 @@ export function MentorProfileActions({
   mentorName: string;
   initialSaved: boolean;
   canRequest: boolean;
+  connectionState?: MentorConnectionState;
+  connectedMentorshipId?: string | null;
   user: SessionUser | null;
   pricing?: {
     pricingMode: MentorshipPricingMode;
@@ -110,8 +120,31 @@ export function MentorProfileActions({
   const { openSignIn } = useAuthModal();
 
   const [saved, setSaved] = useState(initialSaved);
+  const [connectionState, setConnectionState] = useState<MentorConnectionState>(
+    initialConnectionState ?? (canRequest ? "available" : "unavailable"),
+  );
   const [requestOpen, setRequestOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+
+  useEffect(() => {
+    setConnectionState(
+      initialConnectionState ?? (canRequest ? "available" : "unavailable"),
+    );
+  }, [initialConnectionState, canRequest]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (window.location.hash !== "#request") return;
+    if (connectionState === "pending_request") {
+      pushToast({ kind: "info", title: MENTOR_CONNECTION_TOASTS.pending_request });
+    } else if (connectionState === "connected") {
+      pushToast({ kind: "info", title: MENTOR_CONNECTION_TOASTS.connected });
+    } else if (connectionState === "capacity_reached") {
+      pushToast({ kind: "info", title: MENTOR_CONNECTION_TOASTS.capacity_reached });
+    } else if (connectionState === "unavailable") {
+      pushToast({ kind: "info", title: MENTOR_CONNECTION_TOASTS.unavailable });
+    }
+  }, [connectionState, pushToast]);
 
   const [introductionMessage, setIntroductionMessage] = useState("");
   const [careerObjective, setCareerObjective] = useState("");
@@ -159,6 +192,22 @@ export function MentorProfileActions({
 
   async function handleSubmitRequest(e: React.FormEvent) {
     e.preventDefault();
+    if (connectionState === "pending_request") {
+      pushToast({ kind: "info", title: MENTOR_CONNECTION_TOASTS.pending_request });
+      setRequestOpen(false);
+      return;
+    }
+    if (connectionState === "connected") {
+      pushToast({ kind: "info", title: MENTOR_CONNECTION_TOASTS.connected });
+      setRequestOpen(false);
+      return;
+    }
+    if (connectionState === "capacity_reached") {
+      pushToast({ kind: "info", title: MENTOR_CONNECTION_TOASTS.capacity_reached });
+      setRequestOpen(false);
+      return;
+    }
+
     setError(null);
     setSubmitting(true);
     try {
@@ -191,9 +240,25 @@ export function MentorProfileActions({
         error?: { message: string };
       };
       if (!res.ok) {
-        setError(json.error?.message ?? "Unable to submit request.");
+        const msg = json.error?.message ?? "Unable to submit request.";
+        setError(msg);
+        pushToast({
+          kind: res.status === 409 ? "info" : "error",
+          title: msg,
+        });
+        if (msg === MENTOR_CONNECTION_TOASTS.pending_request) {
+          setConnectionState("pending_request");
+          setRequestOpen(false);
+        } else if (msg === MENTOR_CONNECTION_TOASTS.connected) {
+          setConnectionState("connected");
+          setRequestOpen(false);
+        } else if (msg === MENTOR_CONNECTION_TOASTS.capacity_reached) {
+          setConnectionState("capacity_reached");
+          setRequestOpen(false);
+        }
         return;
       }
+      setConnectionState("pending_request");
       const tx = json.data?.transaction;
       const txAmountLabel = tx
         ? formatCurrencyFromCents(tx.grossAmountCents ?? tx.grossAmountNgn * 100, tx.currency ?? "USD")
@@ -258,19 +323,86 @@ export function MentorProfileActions({
 
   return (
     <div id="request" className="space-y-3">
-      <Button
-        className="w-full"
-        disabled={!canRequest}
-        onClick={() => {
-          if (!user) {
-            openSignIn();
-            return;
+      {connectionState === "available" && (
+        <Button
+          className="w-full"
+          onClick={() => {
+            if (!user) {
+              openSignIn();
+              return;
+            }
+            setRequestOpen(true);
+          }}
+        >
+          Connect &amp; Request Mentorship
+        </Button>
+      )}
+
+      {connectionState === "pending_request" && (
+        <div className="space-y-2">
+          <Button className="w-full" disabled aria-disabled="true">
+            <Clock className="h-4 w-4" />
+            Request Pending
+          </Button>
+          <p className="rounded-xl border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-center text-xs font-medium text-amber-700 dark:text-amber-300">
+            {MENTOR_CONNECTION_TOASTS.pending_request}
+          </p>
+        </div>
+      )}
+
+      {connectionState === "connected" && (
+        <div className="space-y-2">
+          <Button
+            className="w-full"
+            onClick={() => {
+              pushToast({ kind: "info", title: MENTOR_CONNECTION_TOASTS.connected });
+              if (connectedMentorshipId) {
+                router.push(`/mentorships/${connectedMentorshipId}`);
+              } else {
+                router.push("/mentorships");
+              }
+            }}
+          >
+            <CheckCircle2 className="h-4 w-4" />
+            This is your mentor · Open Workspace
+          </Button>
+        </div>
+      )}
+
+      {connectionState === "capacity_reached" && (
+        <div className="space-y-2">
+          <Button
+            variant="outline"
+            className="w-full"
+            onClick={() =>
+              pushToast({ kind: "info", title: MENTOR_CONNECTION_TOASTS.capacity_reached })
+            }
+          >
+            Capacity Reached
+          </Button>
+          <p className="text-center text-xs text-interlink-muted">
+            {MENTOR_CONNECTION_TOASTS.capacity_reached}
+          </p>
+        </div>
+      )}
+
+      {connectionState === "unavailable" && (
+        <Button
+          className="w-full"
+          disabled
+          onClick={() =>
+            pushToast({ kind: "info", title: MENTOR_CONNECTION_TOASTS.unavailable })
           }
-          setRequestOpen(true);
-        }}
-      >
-        {canRequest ? "Request Mentorship" : "Currently Unavailable"}
-      </Button>
+        >
+          Currently Unavailable
+        </Button>
+      )}
+
+      {connectionState === "self" && (
+        <Button variant="outline" className="w-full" onClick={() => router.push("/profile")}>
+          Viewing Your Mentor Profile
+        </Button>
+      )}
 
       <Button variant="outline" className="w-full" onClick={handleSaveToggle}>
         <Bookmark className="h-4 w-4" />

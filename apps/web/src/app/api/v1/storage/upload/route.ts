@@ -29,6 +29,7 @@ const MIME_TO_EXT: Record<string, { ext: string; mime: string; category: AssetCa
   "video/mp4": { ext: "mp4", mime: "video/mp4", category: "video" },
   "video/webm": { ext: "webm", mime: "video/webm", category: "video" },
   "video/quicktime": { ext: "mov", mime: "video/quicktime", category: "video" },
+  "video/x-m4v": { ext: "m4v", mime: "video/mp4", category: "video" },
   "application/pdf": { ext: "pdf", mime: "application/pdf", category: "document" },
   "text/plain": { ext: "txt", mime: "text/plain", category: "document" },
   "text/markdown": { ext: "md", mime: "text/markdown", category: "document" },
@@ -47,6 +48,7 @@ const EXT_TO_MIME: Record<string, { ext: string; mime: string; category: AssetCa
   mp4: { ext: "mp4", mime: "video/mp4", category: "video" },
   webm: { ext: "webm", mime: "video/webm", category: "video" },
   mov: { ext: "mov", mime: "video/quicktime", category: "video" },
+  m4v: { ext: "m4v", mime: "video/mp4", category: "video" },
   pdf: { ext: "pdf", mime: "application/pdf", category: "document" },
   txt: { ext: "txt", mime: "text/plain", category: "document" },
   md: { ext: "md", mime: "text/markdown", category: "document" },
@@ -95,7 +97,7 @@ export async function POST(request: Request) {
     const resolved = resolveFileType(file);
     if (!resolved) {
       return apiError(
-        "Unsupported file type. Allowed: JPEG, PNG, WebP, MP4, WebM, MOV, PDF, TXT, MD, or DOCX.",
+        "Unsupported file type. Allowed: JPEG, PNG, WebP, MP4, WebM, MOV, M4V, PDF, TXT, MD, or DOCX.",
         400,
       );
     }
