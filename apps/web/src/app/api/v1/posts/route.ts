@@ -11,6 +11,7 @@ import {
 import { getCurrentUser } from "@/lib/auth/session";
 import { listPublicCommunityPosts } from "@/features/content/infrastructure/postQueries";
 import { broadcastNewPostNotification } from "@/lib/notifications/service";
+import { resolvePublicAssetUrl } from "@/lib/storage/assets";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -85,7 +86,7 @@ export async function POST(request: Request) {
         topic: inserted.topic,
         title: inserted.title,
         body: inserted.body,
-        mediaUrl: inserted.mediaUrl,
+        mediaUrl: await resolvePublicAssetUrl(inserted.mediaUrl),
         mediaType:
           inserted.mediaType === "image" ||
           inserted.mediaType === "video" ||

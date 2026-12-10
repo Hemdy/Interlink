@@ -10,6 +10,7 @@ import {
   users,
 } from "@interlink/database";
 import type { CommunityPostType, ResourceType } from "@interlink/types";
+import { resolvePublicAssetUrl } from "@/lib/storage/assets";
 
 export interface CommunityPostCommentItem {
   id: string;
@@ -117,30 +118,32 @@ async function hydrateCommunityPosts(
     commentsByPost.set(row.postId, existing);
   }
 
-  return postRows.map((row) => ({
-    id: row.id,
-    authorId: row.authorId,
-    authorName: `${row.authorFirstName} ${row.authorLastName}`.trim(),
-    authorImage: row.authorImage,
-    postType: row.postType,
-    topic: row.topic,
-    title: row.title,
-    body: row.body,
-    mediaUrl: row.mediaUrl,
-    mediaType:
-      row.mediaType === "image" ||
-      row.mediaType === "video" ||
-      row.mediaType === "document"
-        ? row.mediaType
-        : null,
-    externalLink: row.externalLink,
-    likesCount: row.likesCount,
-    commentsCount: row.commentsCount,
-    viewerHasLiked: likedPostIds.has(row.id),
-    viewerHasBookmarked: bookmarkedPostIds.has(row.id),
-    comments: commentsByPost.get(row.id) ?? [],
-    createdAt: row.createdAt.toISOString(),
-  }));
+  return Promise.all(
+    postRows.map(async (row) => ({
+      id: row.id,
+      authorId: row.authorId,
+      authorName: `${row.authorFirstName} ${row.authorLastName}`.trim(),
+      authorImage: row.authorImage,
+      postType: row.postType,
+      topic: row.topic,
+      title: row.title,
+      body: row.body,
+      mediaUrl: await resolvePublicAssetUrl(row.mediaUrl),
+      mediaType:
+        row.mediaType === "image" ||
+        row.mediaType === "video" ||
+        row.mediaType === "document"
+          ? row.mediaType
+          : null,
+      externalLink: row.externalLink,
+      likesCount: row.likesCount,
+      commentsCount: row.commentsCount,
+      viewerHasLiked: likedPostIds.has(row.id),
+      viewerHasBookmarked: bookmarkedPostIds.has(row.id),
+      comments: commentsByPost.get(row.id) ?? [],
+      createdAt: row.createdAt.toISOString(),
+    })),
+  );
 }
 
 const COMMUNITY_POST_SELECT = {
@@ -248,12 +251,18 @@ export async function listUserPublishedContent(userId: string): Promise<{
 
   const hydratedPosts = await hydrateCommunityPosts(postRows, userId);
 
-  return {
-    posts: hydratedPosts,
-    videos: reelRows.map((r) => ({
+  const resolvedVideos = await Promise.all(
+    reelRows.map(async (r) => ({
       ...r,
+      videoUrl: (await resolvePublicAssetUrl(r.videoUrl)) ?? r.videoUrl,
+      posterImageUrl: await resolvePublicAssetUrl(r.posterImageUrl),
       createdAt: r.createdAt.toISOString(),
     })),
+  );
+
+  return {
+    posts: hydratedPosts,
+    videos: resolvedVideos,
     articles: articleRows.map((a) => ({
       ...a,
       createdAt: a.createdAt.toISOString(),

@@ -33,6 +33,7 @@ import { ErrorAlert } from "@/components/ui/Feedback";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
+import { ResilientVideo } from "@/components/ui/media/ResilientVideo";
 import { UserAvatar } from "@/components/ui/UserAvatar";
 import type {
   CommunityPostItem,
@@ -1212,7 +1213,7 @@ export function ProfileHubClient({
               />
             )}
             {inspectedPost.mediaUrl && inspectedPost.mediaType === "video" && (
-              <video
+              <ResilientVideo
                 src={inspectedPost.mediaUrl}
                 controls
                 playsInline
@@ -1274,7 +1275,7 @@ export function ProfileHubClient({
       >
         {inspectedVideo && (
           <div className="space-y-3">
-            <video
+            <ResilientVideo
               src={inspectedVideo.videoUrl}
               controls
               autoPlay

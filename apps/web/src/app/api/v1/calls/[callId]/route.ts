@@ -43,12 +43,41 @@ export async function GET(
       call.status === "ringing" &&
       Date.now() - call.startedAt.getTime() > 45_000
     ) {
+      const now = new Date();
       const [missedRow] = await db
         .update(directCalls)
-        .set({ status: "missed", endedAt: new Date(), updatedAt: new Date() })
+        .set({ status: "missed", endedAt: now, updatedAt: now })
         .where(eq(directCalls.id, callId))
         .returning();
-      return ok({ call: serializeDirectCall(missedRow ?? call) });
+      const serializedMissed = serializeDirectCall(missedRow ?? call);
+      void publishRealtimeEvent([call.callerId, call.calleeId], {
+        type: "call:updated",
+        call: serializedMissed,
+      });
+      after(async () => {
+        const ct = call.callType === "video" ? "video" : "audio";
+        const kl = ct === "video" ? "video call" : "voice call";
+        await Promise.all([
+          recordCallSummaryMessage(db, {
+            conversationId: call.conversationId,
+            mentorshipId: call.mentorshipId,
+            actorId: call.callerId,
+            callType: ct,
+            status: "missed",
+            durationSeconds: null,
+            recipientIds: [call.callerId, call.calleeId],
+          }),
+          createNotification({
+            userId: call.calleeId,
+            type: "new_message",
+            title: `Missed ${kl}`,
+            message: `You missed a ${kl}. Tap to call back or message.`,
+            relatedEntityId: call.conversationId,
+            actionUrl: `/messages?chat=${call.conversationId}`,
+          }),
+        ]).catch(() => undefined);
+      });
+      return ok({ call: serializedMissed });
     }
 
     return ok({ call: serializeDirectCall(call) });

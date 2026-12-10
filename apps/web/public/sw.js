@@ -1,5 +1,5 @@
-// Interlink Dashboard Service Worker - v3.0.0
-const CACHE_NAME = "interlink-dashboard-v3";
+// Interlink Dashboard Service Worker - v4.0.0
+const CACHE_NAME = "interlink-dashboard-v4";
 const OFFLINE_URL = "/offline.html";
 
 // Static assets to precache on installation
@@ -47,6 +47,17 @@ self.addEventListener("fetch", (event) => {
 
   // Ignore cross-origin and browser extension requests
   if (url.origin !== self.location.origin) {
+    return;
+  }
+
+  // Never intercept media range requests or storage redirects so browsers/Safari
+  // handle HTTP 206 streaming and 307 redirects natively.
+  if (
+    url.pathname.startsWith("/api/v1/storage/file") ||
+    request.headers.has("range") ||
+    request.destination === "video" ||
+    request.destination === "audio"
+  ) {
     return;
   }
 

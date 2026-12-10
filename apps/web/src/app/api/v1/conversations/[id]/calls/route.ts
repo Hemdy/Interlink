@@ -20,6 +20,7 @@ import { getCurrentUser } from "@/lib/auth/session";
 import { getMentorshipForParticipant } from "@/features/mentorships/infrastructure/mentorshipQueries";
 import {
   expireStaleRingingCalls,
+  recordCallSummaryMessage,
   serializeDirectCall,
 } from "@/features/messaging/infrastructure/conversationQueries";
 import { createNotification } from "@/lib/notifications/service";
@@ -145,7 +146,50 @@ export async function POST(
     }
 
     if (existingLive) {
-      return ok({ call: serializeDirectCall(existingLive), reused: true });
+      // Genuine glare: partner started ringing us within the active window — hand over incoming call cleanly
+      if (existingLive.status === "ringing" && existingLive.callerId === otherUserId) {
+        return ok({ call: serializeDirectCall(existingLive), reused: true });
+      }
+
+      // Close orphaned ringing/active call left behind by closed tabs or switched call types
+      // before creating a clean call with fresh SDP and empty ICE candidates.
+      if (parsed.data.replaceStale !== false) {
+        const now = new Date();
+        const closeStatus = existingLive.status === "ringing" ? "cancelled" : "ended";
+        const durationSeconds = existingLive.answeredAt
+          ? Math.max(0, Math.round((now.getTime() - existingLive.answeredAt.getTime()) / 1000))
+          : null;
+        const [closedRow] = await db
+          .update(directCalls)
+          .set({
+            status: closeStatus,
+            endedAt: now,
+            endedBy: user.id,
+            durationSeconds,
+            updatedAt: now,
+          })
+          .where(eq(directCalls.id, existingLive.id))
+          .returning();
+        if (closedRow) {
+          void publishRealtimeEvent([existingLive.callerId, existingLive.calleeId], {
+            type: "call:updated",
+            call: serializeDirectCall(closedRow),
+          });
+          after(async () => {
+            await recordCallSummaryMessage(db, {
+              conversationId: id,
+              mentorshipId: convRow.mentorshipId,
+              actorId: user.id,
+              callType: existingLive.callType === "video" ? "video" : "audio",
+              status: closeStatus === "cancelled" ? "missed" : closeStatus,
+              durationSeconds,
+              recipientIds: [existingLive.callerId, existingLive.calleeId],
+            }).catch(() => undefined);
+          });
+        }
+      } else {
+        return ok({ call: serializeDirectCall(existingLive), reused: true });
+      }
     }
 
     const [inserted] = await db

@@ -42,6 +42,7 @@ import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import { useToast } from "@/components/ui/ToastProvider";
 import { UserAvatar } from "@/components/ui/UserAvatar";
+import { ResilientVideo } from "@/components/ui/media/ResilientVideo";
 import type { CommunityPostItem } from "@/features/content/infrastructure/postQueries";
 import { CreatePostModal } from "@/features/dashboard/ui/CreatePostModal";
 import { ConnectMentorControl } from "@/features/discovery/ui/ConnectMentorControl";
@@ -1237,7 +1238,7 @@ export function PWAHomeFeedClient({
                           ref={(el) => registerContainer(entry.instanceKey, el)}
                           className="relative h-[calc(100dvh-148px)] min-h-[520px] max-h-[820px] w-full overflow-hidden bg-[#07130d] sm:h-[min(82dvh,760px)]"
                         >
-                          <video
+                          <ResilientVideo
                             ref={(el) => registerVideo(entry.instanceKey, el)}
                             src={post.mediaUrl}
                             controls={activeVideoKey === entry.instanceKey}
@@ -1443,7 +1444,7 @@ export function PWAHomeFeedClient({
                               ref={(el) => registerContainer(entry.instanceKey, el)}
                               className="relative bg-[#07130d]"
                             >
-                              <video
+                              <ResilientVideo
                                 ref={(el) => registerVideo(entry.instanceKey, el)}
                                 src={post.mediaUrl}
                                 controls
@@ -1586,7 +1587,7 @@ export function PWAHomeFeedClient({
                       ref={(el) => registerContainer(entry.instanceKey, el)}
                       className="relative h-[calc(100dvh-148px)] min-h-[520px] max-h-[820px] w-full overflow-hidden bg-[#07130d] sm:h-[min(82dvh,760px)]"
                     >
-                      <video
+                      <ResilientVideo
                         ref={(el) => registerVideo(entry.instanceKey, el)}
                         src={entry.reel.videoUrl}
                         poster={entry.reel.posterImageUrl || "/images/mentor-spotlight.jpg"}

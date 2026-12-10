@@ -8,6 +8,7 @@ import {
   platformEvents,
 } from "@interlink/database";
 import type { EventCategory, MentorReelItem, PlatformEventItem } from "@interlink/types";
+import { resolvePublicAssetUrl } from "@/lib/storage/assets";
 
 export const DEFAULT_MENTOR_REELS: MentorReelItem[] = [
   {
@@ -184,10 +185,16 @@ const getCachedMentorReels = unstable_cache(
 );
 
 export async function listPublishedMentorReels(): Promise<MentorReelItem[]> {
-  if (!isDatabaseConfigured()) {
-    return DEFAULT_MENTOR_REELS;
-  }
-  return getCachedMentorReels();
+  const reels = isDatabaseConfigured()
+    ? await getCachedMentorReels()
+    : DEFAULT_MENTOR_REELS;
+  return Promise.all(
+    reels.map(async (reel) => ({
+      ...reel,
+      videoUrl: (await resolvePublicAssetUrl(reel.videoUrl)) ?? reel.videoUrl,
+      posterImageUrl: await resolvePublicAssetUrl(reel.posterImageUrl),
+    })),
+  );
 }
 
 const getCachedPlatformEvents = unstable_cache(

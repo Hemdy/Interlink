@@ -532,6 +532,7 @@ const callCandidateSchema = z.object({
 export const startDirectCallSchema = z.object({
   callType: z.enum(["audio", "video"]).default("audio"),
   offerSdp: callSdpSchema.optional().nullable(),
+  replaceStale: z.boolean().optional().default(true),
 });
 
 export const updateDirectCallSchema = z.object({

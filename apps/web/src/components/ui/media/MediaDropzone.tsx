@@ -68,7 +68,75 @@ function detectCategory(file: File): "image" | "video" | "document" {
   return "document";
 }
 
-function uploadWithProgress(
+const DIRECT_PRESIGN_PURPOSES = new Set<UploadPurpose>(["post", "reel", "resource", "chat"]);
+
+interface PresignResponsePayload {
+  data?: {
+    key: string;
+    url: string;
+    signedUrl?: string | null;
+    uploadUrl: string;
+    uploadHeaders?: Record<string, string>;
+    contentType: string;
+    size: number;
+    fileName?: string;
+    category?: "image" | "video" | "document";
+  };
+  error?: { message?: string };
+}
+
+function sendXhrPut(
+  uploadUrl: string,
+  headers: Record<string, string>,
+  file: File,
+  onProgress: (percent: number) => void,
+  registerXhr?: (xhr: XMLHttpRequest | null) => void,
+): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", uploadUrl);
+    xhr.timeout = 180_000;
+    for (const [k, v] of Object.entries(headers)) {
+      xhr.setRequestHeader(k, v);
+    }
+    registerXhr?.(xhr);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(97, Math.round((event.loaded / event.total) * 100)));
+      }
+    };
+
+    xhr.onload = () => {
+      registerXhr?.(null);
+      if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress(100);
+        resolve();
+      } else {
+        reject(new Error(`Direct storage upload failed (HTTP ${xhr.status}).`));
+      }
+    };
+
+    xhr.onerror = () => {
+      registerXhr?.(null);
+      reject(new Error("DIRECT_UPLOAD_NETWORK_ERROR"));
+    };
+
+    xhr.ontimeout = () => {
+      registerXhr?.(null);
+      reject(new Error("Upload timed out. Please retry with a stronger connection or trimmed clip."));
+    };
+
+    xhr.onabort = () => {
+      registerXhr?.(null);
+      reject(new Error("Upload cancelled."));
+    };
+
+    xhr.send(file);
+  });
+}
+
+function uploadViaServerProxy(
   file: File,
   purpose: UploadPurpose,
   mentorshipId: string | null | undefined,
@@ -132,7 +200,7 @@ function uploadWithProgress(
           category,
         });
       } else if (xhr.status === 413) {
-        reject(new Error("File exceeds the server upload limit (25 MB max). Please choose or trim a smaller clip."));
+        reject(new Error("File exceeds the server upload limit. Please try a smaller clip or check direct storage configuration."));
       } else {
         reject(new Error(json.error?.message ?? `Upload failed (HTTP ${xhr.status}).`));
       }
@@ -155,6 +223,63 @@ function uploadWithProgress(
 
     xhr.send(form);
   });
+}
+
+async function uploadWithProgress(
+  file: File,
+  purpose: UploadPurpose,
+  mentorshipId: string | null | undefined,
+  onProgress: (percent: number) => void,
+  registerXhr?: (xhr: XMLHttpRequest | null) => void,
+): Promise<UploadedMediaResult> {
+  if (DIRECT_PRESIGN_PURPOSES.has(purpose)) {
+    const presignRes = await fetch("/api/v1/storage/presign", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fileName: file.name,
+        contentType: file.type,
+        size: file.size,
+        purpose,
+        mentorshipId: mentorshipId ?? null,
+      }),
+    });
+
+    const presignJson = (await presignRes.json().catch(() => ({}))) as PresignResponsePayload;
+    if (!presignRes.ok || !presignJson.data?.uploadUrl) {
+      throw new Error(
+        presignJson.error?.message ?? `Unable to prepare upload (HTTP ${presignRes.status}).`,
+      );
+    }
+
+    const meta = presignJson.data;
+    try {
+      await sendXhrPut(
+        meta.uploadUrl,
+        meta.uploadHeaders ?? { "Content-Type": meta.contentType || file.type },
+        file,
+        onProgress,
+        registerXhr,
+      );
+      return {
+        key: meta.key,
+        url: meta.url,
+        signedUrl: meta.signedUrl ?? null,
+        contentType: meta.contentType || file.type,
+        size: meta.size || file.size,
+        fileName: meta.fileName || file.name,
+        category: meta.category ?? detectCategory(file),
+      };
+    } catch (err) {
+      if (err instanceof Error && err.message !== "DIRECT_UPLOAD_NETWORK_ERROR") {
+        throw err;
+      }
+      // Fall back to server proxy if direct S3 PUT was blocked by browser/network rules
+    }
+  }
+
+  return uploadViaServerProxy(file, purpose, mentorshipId, onProgress, registerXhr);
 }
 
 export function MediaDropzone({
