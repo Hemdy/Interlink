@@ -533,9 +533,9 @@ export function NotificationsClient({
                               className="inline-flex h-8 w-8 items-center justify-center rounded-full text-interlink-muted transition-colors hover:bg-interlink-app-bg hover:text-interlink-forest focus-ring"
                             >
                               {n.isRead ? (
-                                <Mail className="h-3.5 w-3.5" aria-hidden="true" />
-                              ) : (
                                 <MailOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                              ) : (
+                                <Mail className="h-3.5 w-3.5" aria-hidden="true" />
                               )}
                             </button>
                             <button

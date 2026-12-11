@@ -189,8 +189,7 @@ export function StreaksHubClient({
     if (!initialData) {
       void refreshStreaks();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [initialData]);
 
   const selectedPartnership = useMemo(() => {
     if (!data || data.partnerships.length === 0) return null;
