@@ -3,6 +3,7 @@ import { lt } from "drizzle-orm";
 import { authSessions, authTokens, getDb } from "@interlink/database";
 import { apiError, ensureDatabaseConfigured, handleRouteError, ok } from "@/lib/api/http";
 import { processDuePushJobsAndCleanup } from "@/lib/notifications/push";
+import { reconcileStreaksAndSendReminders } from "@/features/streaks/infrastructure/streakService";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,7 +42,10 @@ async function handleCronExecution(request: Request) {
       return apiError("Unauthorized cron request.", 401);
     }
 
-    const pushSummary = await processDuePushJobsAndCleanup(75);
+    const [streakSummary, pushSummary] = await Promise.all([
+      reconcileStreaksAndSendReminders(),
+      processDuePushJobsAndCleanup(75),
+    ]);
 
     // Clean up expired auth sessions and consumed/expired tokens older than 30 days
     const cleanupCutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
@@ -59,6 +63,7 @@ async function handleCronExecution(request: Request) {
 
     return ok({
       ...pushSummary,
+      streaks: streakSummary,
       purgedExpiredSessions: expiredSessions.length,
       purgedExpiredTokens: expiredTokens.length,
       executedAt: new Date().toISOString(),

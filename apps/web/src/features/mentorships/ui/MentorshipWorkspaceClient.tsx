@@ -8,11 +8,13 @@ import {
   Calendar,
   CheckCircle2,
   ExternalLink,
+  Flame,
   MessageSquare,
   Plus,
   Star,
   Target,
 } from "lucide-react";
+import type { PartnershipStreakSummary } from "@interlink/types";
 import { Badge, Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -114,6 +116,7 @@ export function MentorshipWorkspaceClient({
   initialMessages,
   initialResources,
   hasSubmittedReview,
+  partnershipStreak = null,
 }: {
   currentUserId: string;
   mentorship: {
@@ -138,6 +141,7 @@ export function MentorshipWorkspaceClient({
   initialMessages: MessageItem[];
   initialResources: ResourceItem[];
   hasSubmittedReview: boolean;
+  partnershipStreak?: PartnershipStreakSummary | null;
 }) {
   const { pushToast } = useToast();
   const isMentor = mentorship.mentorId === currentUserId;
@@ -912,6 +916,52 @@ export function MentorshipWorkspaceClient({
           </div>
 
           <div className="space-y-6 lg:col-span-5">
+            {partnershipStreak && (
+              <Card>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Flame className="h-4 w-4 text-amber-500" aria-hidden="true" />
+                    <h3 className="font-display text-base font-semibold text-interlink-ink">
+                      Our Growth Streak
+                    </h3>
+                  </div>
+                  <Badge
+                    tone={
+                      partnershipStreak.status === "active"
+                        ? "success"
+                        : partnershipStreak.status === "paused"
+                          ? "info"
+                          : "warning"
+                    }
+                  >
+                    {partnershipStreak.currentStreak}w
+                  </Badge>
+                </div>
+                <p className="mt-2 text-xs leading-relaxed text-interlink-muted">
+                  {partnershipStreak.statusExplanation}
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
+                  <div className="rounded-xl bg-interlink-app-bg px-3 py-2">
+                    <span className="text-[10px] uppercase text-interlink-muted">Mentor</span>
+                    <p className="font-semibold text-interlink-ink">
+                      {partnershipStreak.currentWeek.mentorContributed ? "Done this week" : "Pending"}
+                    </p>
+                  </div>
+                  <div className="rounded-xl bg-interlink-app-bg px-3 py-2">
+                    <span className="text-[10px] uppercase text-interlink-muted">Mentee</span>
+                    <p className="font-semibold text-interlink-ink">
+                      {partnershipStreak.currentWeek.menteeContributed ? "Done this week" : "Pending"}
+                    </p>
+                  </div>
+                </div>
+                <a
+                  href={`/streaks?tab=partnership&mentorshipId=${mentorship.id}`}
+                  className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-interlink-forest hover:underline"
+                >
+                  View Streak History <ExternalLink className="h-3 w-3" />
+                </a>
+              </Card>
+            )}
             <Card>
               <h3 className="font-display text-base font-semibold text-interlink-ink">
                 Workspace Quick Actions
@@ -1212,6 +1262,21 @@ export function MentorshipWorkspaceClient({
                           </Button>
                         </>
                       )}
+                      {s.status === "completed" &&
+                        s.attendanceStatus !== "missed" && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() =>
+                              updateSessionStatus(s.id, {
+                                status: "completed",
+                                attendanceStatus: "both_attended",
+                              })
+                            }
+                          >
+                            Confirm Attendance
+                          </Button>
+                        )}
                     </div>
                   </div>
                 </Card>

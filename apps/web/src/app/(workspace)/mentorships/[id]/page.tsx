@@ -1,6 +1,7 @@
 import { notFound, redirect } from "next/navigation";
 import { getMentorshipWorkspaceData } from "@/features/mentorships/infrastructure/mentorshipQueries";
 import { MentorshipWorkspaceClient } from "@/features/mentorships/ui/MentorshipWorkspaceClient";
+import { getSinglePartnershipStreakForParticipant } from "@/features/streaks/infrastructure/streakService";
 import { getCurrentUser } from "@/lib/auth/session";
 
 export default async function MentorshipWorkspacePage({
@@ -18,9 +19,15 @@ export default async function MentorshipWorkspacePage({
     notFound();
   }
 
+  const partnershipStreak = await getSinglePartnershipStreakForParticipant(
+    id,
+    user.id,
+  ).catch(() => null);
+
   return (
     <MentorshipWorkspaceClient
       currentUserId={user.id}
+      partnershipStreak={partnershipStreak}
       mentorship={{
         id: workspace.mentorship.id,
         mentorId: workspace.mentorship.mentorId,

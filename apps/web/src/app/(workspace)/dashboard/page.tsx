@@ -31,6 +31,7 @@ import {
   listPublicMentors,
 } from "@/features/discovery/infrastructure/mentorQueries";
 import { getCurrentUser, isAdminRole } from "@/lib/auth/session";
+import { getStreakDashboardSummary } from "@/features/streaks/infrastructure/streakService";
 import { ArrowRight } from "lucide-react";
 
 export default async function DashboardPage() {
@@ -157,6 +158,7 @@ export default async function DashboardPage() {
     publishedEvents,
     sharedResourceRows,
     communityPosts,
+    streakSummary,
   ] = await Promise.all([
     db
       .select()
@@ -192,6 +194,7 @@ export default async function DashboardPage() {
       .limit(6)
       .catch(() => []),
     listPublicCommunityPosts(user.id, 30).catch(() => []),
+    getStreakDashboardSummary(user.id).catch(() => null),
   ]);
 
   const activeRelationships = userMentorships.filter((m) => m.status === "active");
@@ -314,6 +317,7 @@ export default async function DashboardPage() {
         activeGoals={feedGoals}
         sharedPosts={feedPosts}
         communityPosts={communityPosts}
+        streakSummary={streakSummary}
       />
     </>
   );

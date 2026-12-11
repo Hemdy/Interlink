@@ -113,6 +113,16 @@ const PREF_CONFIG: Array<{
     label: "Goal & Progress Feedback",
     description: "Feedback posted on your goals and milestones.",
   },
+  {
+    type: "streak_reminder_individual",
+    label: "My Growth Streak Reminders",
+    description: "Daily check-ins, at-risk alerts, and individual streak milestones.",
+  },
+  {
+    type: "streak_reminder_partnership",
+    label: "Our Growth Partnership Reminders",
+    description: "Weekly partnership reminders, completions, and shared streak milestones.",
+  },
 ];
 
 export function PushNotificationsManager({

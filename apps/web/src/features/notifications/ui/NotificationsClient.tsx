@@ -9,6 +9,7 @@ import {
   Check,
   CheckSquare,
   ChevronLeft,
+  Flame,
   Heart,
   Mail,
   MailOpen,
@@ -121,6 +122,13 @@ function getNotificationVisual(type: string): {
       icon: Target,
       containerClass:
         "bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-sm",
+    };
+  }
+  if (type.startsWith("streak_")) {
+    return {
+      icon: Flame,
+      containerClass:
+        "bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-sm",
     };
   }
   if (type === "verification_changed") {

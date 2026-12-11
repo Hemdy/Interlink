@@ -5,6 +5,13 @@ import { apiError, ensureDatabaseConfigured, ok, parseBody } from "@/lib/api/htt
 import { getCurrentUser } from "@/lib/auth/session";
 import { getMentorshipForParticipant } from "@/features/mentorships/infrastructure/mentorshipQueries";
 import { createNotification } from "@/lib/notifications/service";
+import {
+  getLocalDateKey,
+} from "@/features/streaks/domain/streakEngine";
+import {
+  getOrCreateStreakSettings,
+  trackMentorshipWorkspaceAction,
+} from "@/features/streaks/infrastructure/streakService";
 
 export async function PATCH(
   request: Request,
@@ -61,7 +68,32 @@ export async function PATCH(
     .set({ lastActivityAt: new Date(), updatedAt: new Date() })
     .where(eq(mentorships.id, mentorship.id));
 
-  if (parsed.data.mentorFeedback && mentorship.mentorId === user.id) {
+  if (parsed.data.status === "completed" && goal.status !== "completed") {
+    await trackMentorshipWorkspaceAction({
+      mentorshipId: mentorship.id,
+      actorUserId: user.id,
+      action: "goal_completed",
+      entityType: "goal",
+      entityId: id,
+    });
+  }
+
+  const trimmedFeedback = parsed.data.mentorFeedback?.trim() ?? "";
+  if (
+    trimmedFeedback &&
+    trimmedFeedback !== (goal.mentorFeedback ?? "").trim() &&
+    mentorship.mentorId === user.id
+  ) {
+    const settings = await getOrCreateStreakSettings(user.id);
+    const dayKey = getLocalDateKey(new Date(), settings.timezone);
+    await trackMentorshipWorkspaceAction({
+      mentorshipId: mentorship.id,
+      actorUserId: user.id,
+      action: "mentor_feedback",
+      entityType: "goal_feedback",
+      entityId: `${id}:${dayKey}`,
+    });
+
     await createNotification({
       userId: mentorship.menteeId,
       type: "mentor_feedback",

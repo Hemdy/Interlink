@@ -9,3 +9,4 @@ export * from "./governance";
 export * from "./content";
 export * from "./monetization";
 export * from "./groups";
+export * from "./streaks";

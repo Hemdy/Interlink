@@ -5,6 +5,7 @@ import { apiError, ensureDatabaseConfigured, ok, parseBody } from "@/lib/api/htt
 import { getCurrentUser } from "@/lib/auth/session";
 import { getMentorshipForParticipant } from "@/features/mentorships/infrastructure/mentorshipQueries";
 import { createNotification } from "@/lib/notifications/service";
+import { trackSessionCompletionForStreaks } from "@/features/streaks/infrastructure/streakService";
 
 export async function PATCH(
   request: Request,
@@ -121,6 +122,15 @@ export async function PATCH(
       message: `${user.firstName} updated "${sessionRecord.title}" to ${parsed.data.status}.`,
       relatedEntityId: id,
       actionUrl: `/mentorships/${mentorship.id}`,
+    });
+  }
+
+  if (nextStatus === "completed" && updated) {
+    await trackSessionCompletionForStreaks({
+      mentorshipId: mentorship.id,
+      sessionId: id,
+      actorUserId: user.id,
+      attendanceStatus: updated.attendanceStatus,
     });
   }
 

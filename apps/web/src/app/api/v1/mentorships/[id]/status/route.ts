@@ -5,6 +5,7 @@ import { apiError, ensureDatabaseConfigured, ok, parseBody } from "@/lib/api/htt
 import { getCurrentUser } from "@/lib/auth/session";
 import { getMentorshipForParticipant } from "@/features/mentorships/infrastructure/mentorshipQueries";
 import { createNotification } from "@/lib/notifications/service";
+import { syncMentorshipLifecycleForStreaks } from "@/features/streaks/infrastructure/streakService";
 
 export async function PATCH(
   request: Request,
@@ -60,6 +61,12 @@ export async function PATCH(
       actionUrl: `/mentorships/${id}`,
     });
   }
+
+  await syncMentorshipLifecycleForStreaks({
+    mentorshipId: id,
+    nextStatus: parsed.data.status,
+    at: now,
+  }).catch((err) => console.error("[streaks] sync status error:", err));
 
   return ok({ mentorship: updated });
 }

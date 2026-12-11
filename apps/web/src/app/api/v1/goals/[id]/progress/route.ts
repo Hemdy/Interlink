@@ -5,6 +5,7 @@ import { apiError, created, ensureDatabaseConfigured, parseBody } from "@/lib/ap
 import { getCurrentUser } from "@/lib/auth/session";
 import { getMentorshipForParticipant } from "@/features/mentorships/infrastructure/mentorshipQueries";
 import { createNotification } from "@/lib/notifications/service";
+import { trackMentorshipWorkspaceAction } from "@/features/streaks/infrastructure/streakService";
 
 export async function POST(
   request: Request,
@@ -61,6 +62,16 @@ export async function POST(
     relatedEntityId: goal.id,
     actionUrl: `/mentorships/${mentorship.id}`,
   });
+
+  if (update) {
+    await trackMentorshipWorkspaceAction({
+      mentorshipId: mentorship.id,
+      actorUserId: user.id,
+      action: "progress_submitted",
+      entityType: "goal_progress_update",
+      entityId: update.id,
+    });
+  }
 
   return created({ update });
 }

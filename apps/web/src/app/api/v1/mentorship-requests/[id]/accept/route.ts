@@ -2,6 +2,7 @@ import { and, count, eq } from "drizzle-orm";
 import {
   conversations,
   getDb,
+  mentorAvailability,
   mentorProfiles,
   mentorshipRequestHistory,
   mentorshipRequests,
@@ -13,6 +14,7 @@ import { respondMentorshipRequestSchema, uuidSchema } from "@interlink/validatio
 import { apiError, ensureDatabaseConfigured, ok, parseBody } from "@/lib/api/http";
 import { getCurrentUser } from "@/lib/auth/session";
 import { createNotification } from "@/lib/notifications/service";
+import { ensurePartnershipStreakRow } from "@/features/streaks/infrastructure/streakService";
 
 export async function PATCH(
   request: Request,
@@ -90,6 +92,14 @@ export async function PATCH(
     notes: parsed.data.notes ?? "Request accepted and mentorship workspace created.",
   });
 
+  const [mentorAvail] = await db
+    .select({ timezone: mentorAvailability.timezone })
+    .from(mentorAvailability)
+    .where(eq(mentorAvailability.mentorId, reqRecord.mentorId))
+    .limit(1);
+
+  const connectionTimezone = mentorAvail?.timezone || "UTC";
+
   const [mentorship] = await db
     .insert(mentorships)
     .values({
@@ -97,6 +107,7 @@ export async function PATCH(
       menteeId: reqRecord.menteeId,
       requestId: reqRecord.id,
       status: "active",
+      streakTimezone: connectionTimezone,
       agreedExpectations: reqRecord.expectedOutcome,
     })
     .returning();
@@ -125,6 +136,10 @@ export async function PATCH(
         .returning({ id: conversations.id });
       conversationId = newConv?.id ?? null;
     }
+
+    await ensurePartnershipStreakRow(mentorshipRecord.id, connectionTimezone).catch(
+      (err) => console.error("[streaks] init partnership error:", err),
+    );
   }
 
   const initialGreeting = parsed.data.initialMessage?.trim();

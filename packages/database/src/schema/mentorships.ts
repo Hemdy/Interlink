@@ -88,6 +88,8 @@ export const mentorships = pgTable(
       .unique()
       .references(() => mentorshipRequests.id, { onDelete: "restrict" }),
     status: mentorshipStatusEnum("status").notNull().default("active"),
+    streakTimezone: varchar("streak_timezone", { length: 80 }).notNull().default("UTC"),
+    pausedAt: timestamp("paused_at", { withTimezone: true }),
     agreedExpectations: text("agreed_expectations"),
     communicationPreferences: text("communication_preferences"),
     startDate: timestamp("start_date", { withTimezone: true }).notNull().defaultNow(),

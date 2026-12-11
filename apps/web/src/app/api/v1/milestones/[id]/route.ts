@@ -4,6 +4,7 @@ import { updateMilestoneSchema, uuidSchema } from "@interlink/validation";
 import { apiError, ensureDatabaseConfigured, ok, parseBody } from "@/lib/api/http";
 import { getCurrentUser } from "@/lib/auth/session";
 import { getMentorshipForParticipant } from "@/features/mentorships/infrastructure/mentorshipQueries";
+import { trackMentorshipWorkspaceAction } from "@/features/streaks/infrastructure/streakService";
 
 export async function PATCH(
   request: Request,
@@ -63,6 +64,27 @@ export async function PATCH(
     })
     .where(eq(goalMilestones.id, id))
     .returning();
+
+  if (parsed.data.status === "completed" && milestone.status !== "completed") {
+    await trackMentorshipWorkspaceAction({
+      mentorshipId: mentorship.id,
+      actorUserId: user.id,
+      action: "milestone_completed",
+      entityType: "milestone",
+      entityId: id,
+    });
+  } else if (
+    parsed.data.evidenceUrl &&
+    parsed.data.evidenceUrl !== milestone.evidenceUrl
+  ) {
+    await trackMentorshipWorkspaceAction({
+      mentorshipId: mentorship.id,
+      actorUserId: user.id,
+      action: "evidence_submitted",
+      entityType: "milestone_evidence",
+      entityId: id,
+    });
+  }
 
   return ok({ milestone: updated });
 }

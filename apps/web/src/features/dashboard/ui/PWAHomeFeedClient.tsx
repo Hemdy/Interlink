@@ -34,6 +34,7 @@ import type {
   PlatformEventItem,
   PublicMentorSummary,
   SessionUser,
+  StreakDashboardSummary,
 } from "@interlink/types";
 import { Badge } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -45,6 +46,7 @@ import { UserAvatar } from "@/components/ui/UserAvatar";
 import { ResilientVideo } from "@/components/ui/media/ResilientVideo";
 import type { CommunityPostItem } from "@/features/content/infrastructure/postQueries";
 import { CreatePostModal } from "@/features/dashboard/ui/CreatePostModal";
+import { GrowthStreaksDashboardCards } from "@/features/streaks/ui/GrowthStreaksDashboardCards";
 import { ConnectMentorControl } from "@/features/discovery/ui/ConnectMentorControl";
 import {
   EventsPromotionsCarousel,
@@ -246,6 +248,7 @@ export function PWAHomeFeedClient({
   activeGoals,
   sharedPosts,
   communityPosts = [],
+  streakSummary = null,
 }: {
   user: SessionUser;
   role: "mentor" | "mentee";
@@ -258,6 +261,7 @@ export function PWAHomeFeedClient({
   activeGoals: FeedGoalItem[];
   sharedPosts: FeedPostItem[];
   communityPosts?: CommunityPostItem[];
+  streakSummary?: StreakDashboardSummary | null;
 }) {
   const { pushToast } = useToast();
   const [filter, setFilter] = useState<FeedFilter>("all");
@@ -1151,6 +1155,9 @@ export function PWAHomeFeedClient({
       >
         {renderFilterChipButtons()}
       </div>
+
+      {/* Compact Growth Streaks Summary Cards (MY GROWTH + OUR GROWTH) */}
+      <GrowthStreaksDashboardCards summary={streakSummary} />
 
       {/* Empty Filter State */}
       {displayedItems.length === 0 ? (

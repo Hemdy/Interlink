@@ -122,6 +122,13 @@ export const NOTIFICATION_TYPES = [
   "post_liked",
   "post_commented",
   "new_post",
+  "streak_reminder_individual",
+  "streak_at_risk_individual",
+  "streak_milestone_individual",
+  "streak_reminder_partnership",
+  "streak_at_risk_partnership",
+  "streak_week_completed",
+  "streak_milestone_partnership",
 ] as const;
 
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
@@ -643,4 +650,290 @@ export interface MentorshipGroupSummary {
   activeCallScheduledFor: string | null;
   activeCallStartedAt: string | null;
   updatedAt: string;
+}
+
+export const STREAK_SCOPES = ["individual", "partnership"] as const;
+export type StreakScope = (typeof STREAK_SCOPES)[number];
+
+export const STREAK_HEALTH_STATES = [
+  "new",
+  "active",
+  "at_risk",
+  "paused",
+  "ended",
+  "expired",
+] as const;
+export type StreakHealthState = (typeof STREAK_HEALTH_STATES)[number];
+
+export const INDIVIDUAL_STREAK_ACTIVITY_TYPES = [
+  "learning_task_completed",
+  "personal_goal_completed",
+  "learning_reflection_submitted",
+  "learning_module_completed",
+  "progress_update_submitted",
+  "educational_activity_completed",
+] as const;
+export type IndividualStreakActivityType =
+  (typeof INDIVIDUAL_STREAK_ACTIVITY_TYPES)[number];
+
+export const PARTNERSHIP_MENTOR_ACTIVITY_TYPES = [
+  "assignment_reviewed",
+  "assignment_feedback_provided",
+  "mentorship_session_completed",
+  "mentee_progress_reviewed",
+  "milestone_approved",
+] as const;
+export type PartnershipMentorActivityType =
+  (typeof PARTNERSHIP_MENTOR_ACTIVITY_TYPES)[number];
+
+export const PARTNERSHIP_MENTEE_ACTIVITY_TYPES = [
+  "assignment_submitted",
+  "mentorship_session_attended",
+  "progress_update_submitted",
+  "feedback_reflection_submitted",
+  "milestone_completed",
+] as const;
+export type PartnershipMenteeActivityType =
+  (typeof PARTNERSHIP_MENTEE_ACTIVITY_TYPES)[number];
+
+export const PARTNERSHIP_STREAK_ACTIVITY_TYPES = [
+  ...PARTNERSHIP_MENTOR_ACTIVITY_TYPES,
+  ...PARTNERSHIP_MENTEE_ACTIVITY_TYPES,
+] as const;
+export type PartnershipStreakActivityType =
+  (typeof PARTNERSHIP_STREAK_ACTIVITY_TYPES)[number];
+
+export interface StreakMilestoneDefinition {
+  key: string;
+  scope: StreakScope;
+  threshold: number;
+  unit: "days" | "weeks";
+  title: string;
+  description: string;
+}
+
+export const INDIVIDUAL_STREAK_MILESTONES: readonly StreakMilestoneDefinition[] = [
+  {
+    key: "ind_3d",
+    scope: "individual",
+    threshold: 3,
+    unit: "days",
+    title: "Getting Started",
+    description: "Completed 3 consecutive days of intentional learning.",
+  },
+  {
+    key: "ind_7d",
+    scope: "individual",
+    threshold: 7,
+    unit: "days",
+    title: "Consistency Starter",
+    description: "Sustained a full 7-day personal growth streak.",
+  },
+  {
+    key: "ind_14d",
+    scope: "individual",
+    threshold: 14,
+    unit: "days",
+    title: "Growth Mindset",
+    description: "Built two consecutive weeks of daily development.",
+  },
+  {
+    key: "ind_30d",
+    scope: "individual",
+    threshold: 30,
+    unit: "days",
+    title: "Dedicated Learner",
+    description: "Maintained 30 straight days of verified learning.",
+  },
+  {
+    key: "ind_60d",
+    scope: "individual",
+    threshold: 60,
+    unit: "days",
+    title: "Growth Champion",
+    description: "Reached 60 consecutive days of structured progress.",
+  },
+  {
+    key: "ind_100d",
+    scope: "individual",
+    threshold: 100,
+    unit: "days",
+    title: "Unstoppable",
+    description: "Logged 100 consecutive calendar days of growth.",
+  },
+  {
+    key: "ind_365d",
+    scope: "individual",
+    threshold: 365,
+    unit: "days",
+    title: "Legendary Growth",
+    description: "Completed an entire year of unbroken daily learning.",
+  },
+];
+
+export const PARTNERSHIP_STREAK_MILESTONES: readonly StreakMilestoneDefinition[] = [
+  {
+    key: "part_1w",
+    scope: "partnership",
+    threshold: 1,
+    unit: "weeks",
+    title: "First Connection",
+    description: "Both mentor and mentee contributed in the same week.",
+  },
+  {
+    key: "part_2w",
+    scope: "partnership",
+    threshold: 2,
+    unit: "weeks",
+    title: "Building Momentum",
+    description: "Completed 2 consecutive weeks of shared mentorship momentum.",
+  },
+  {
+    key: "part_4w",
+    scope: "partnership",
+    threshold: 4,
+    unit: "weeks",
+    title: "Consistent Partners",
+    description: "Maintained 4 consecutive weeks of mutual accountability.",
+  },
+  {
+    key: "part_8w",
+    scope: "partnership",
+    threshold: 8,
+    unit: "weeks",
+    title: "Growth Partners",
+    description: "Sustained 8 weeks of active mentor–mentee collaboration.",
+  },
+  {
+    key: "part_12w",
+    scope: "partnership",
+    threshold: 12,
+    unit: "weeks",
+    title: "Strong Connection",
+    description: "Completed a full 12-week mentorship cycle together.",
+  },
+  {
+    key: "part_26w",
+    scope: "partnership",
+    threshold: 26,
+    unit: "weeks",
+    title: "Exceptional Partnership",
+    description: "Reached 26 consecutive weeks of shared progress.",
+  },
+  {
+    key: "part_52w",
+    scope: "partnership",
+    threshold: 52,
+    unit: "weeks",
+    title: "Year of Growth",
+    description: "Completed 52 consecutive weeks of dedicated mentorship.",
+  },
+];
+
+export interface StreakAchievementItem {
+  id: string;
+  scope: StreakScope;
+  mentorshipId: string | null;
+  milestoneKey: string;
+  title: string;
+  threshold: number;
+  achievedAt: string;
+  partnerName?: string | null;
+}
+
+export interface IndividualStreakSummary {
+  currentStreak: number;
+  longestStreak: number;
+  totalQualifiedDays: number;
+  timezone: string;
+  completedToday: boolean;
+  todayDateKey: string;
+  todayActivityCount: number;
+  lastQualifiedDate: string | null;
+  lastActivityAt: string | null;
+  status: StreakHealthState;
+  statusExplanation: string;
+  nextMilestone: StreakMilestoneDefinition | null;
+  progressToNextPercent: number;
+}
+
+export interface PartnershipWeekSummary {
+  weekStartDate: string;
+  weekEndDate: string;
+  mentorContributed: boolean;
+  menteeContributed: boolean;
+  weekCompleted: boolean;
+  isPausedWeek: boolean;
+  mentorFirstActivityAt: string | null;
+  menteeFirstActivityAt: string | null;
+  completedAt: string | null;
+}
+
+export interface PartnershipStreakSummary {
+  mentorshipId: string;
+  mentorshipStatus: MentorshipStatus;
+  viewerRole: "mentor" | "mentee";
+  partnerId: string;
+  partnerName: string;
+  partnerImage: string | null;
+  timezone: string;
+  currentStreak: number;
+  longestStreak: number;
+  totalCompletedWeeks: number;
+  lastCompletedWeekStart: string | null;
+  lastActivityAt: string | null;
+  status: StreakHealthState;
+  statusExplanation: string;
+  currentWeek: PartnershipWeekSummary;
+  nextMilestone: StreakMilestoneDefinition | null;
+  progressToNextPercent: number;
+  recentWeeks: PartnershipWeekSummary[];
+}
+
+export interface StreakActivityItem {
+  id: string;
+  scope: StreakScope;
+  mentorshipId: string | null;
+  participantRole: "self" | "mentor" | "mentee";
+  activityType: string;
+  sourceEntityType: string;
+  sourceEntityId: string | null;
+  periodKey: string;
+  occurredAt: string;
+  label: string;
+  partnerName?: string | null;
+}
+
+export interface StreakNotificationSettingsItem {
+  timezone: string;
+  individualRemindersEnabled: boolean;
+  individualAtRiskEnabled: boolean;
+  individualMilestoneEnabled: boolean;
+  partnershipRemindersEnabled: boolean;
+  partnershipAtRiskEnabled: boolean;
+  partnershipCompletedEnabled: boolean;
+  partnershipMilestoneEnabled: boolean;
+  reminderHourLocal: number;
+}
+
+export interface StreakCalendarDay {
+  dateKey: string;
+  count: number;
+  qualified: boolean;
+}
+
+export interface StreakDashboardSummary {
+  individual: IndividualStreakSummary;
+  featuredPartnership: PartnershipStreakSummary | null;
+  activePartnershipsCount: number;
+  totalPartnershipsCount: number;
+}
+
+export interface StreakDetailsPayload {
+  individual: IndividualStreakSummary;
+  partnerships: PartnershipStreakSummary[];
+  calendarDays: StreakCalendarDay[];
+  activities: StreakActivityItem[];
+  achievements: StreakAchievementItem[];
+  settings: StreakNotificationSettingsItem;
 }

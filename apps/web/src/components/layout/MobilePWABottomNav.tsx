@@ -155,6 +155,7 @@ export const MobilePWABottomNav = React.memo(function MobilePWABottomNav({
     pathname === "/settings" ||
     pathname === "/sessions" ||
     pathname === "/goals" ||
+    pathname.startsWith("/streaks") ||
     pathname === "/learn" ||
     pathname === "/notifications" ||
     pathname === "/onboarding" ||

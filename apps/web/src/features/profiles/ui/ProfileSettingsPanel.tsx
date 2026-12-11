@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Clock,
   Crown,
+  Flame,
   Landmark,
   LogOut,
   Moon,
@@ -272,6 +273,12 @@ export function ProfileSettingsPanel({
       description: "Career tracks & curated articles",
       href: "/learn",
       icon: BookOpen,
+    },
+    {
+      label: "Growth Streaks & Reminders",
+      description: "Daily & weekly streaks, milestones, and timezone settings",
+      href: "/streaks?tab=settings",
+      icon: Flame,
     },
   ];
 

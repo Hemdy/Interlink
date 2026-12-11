@@ -14,6 +14,7 @@ const PROTECTED_PREFIXES = [
   "/requests",
   "/sessions",
   "/goals",
+  "/streaks",
   "/saved",
   "/onboarding",
   "/admin",

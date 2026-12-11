@@ -653,3 +653,55 @@ export const adminUpdatePayoutSchema = z.object({
   providerTransferReference: z.string().trim().max(160).optional().nullable(),
   failureReason: z.string().trim().max(500).optional().nullable(),
 });
+
+export function isValidIanaTimezone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value }).format(new Date());
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export const ianaTimezoneSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(80)
+  .refine(isValidIanaTimezone, "Invalid IANA timezone identifier.");
+
+export const updateStreakPreferencesSchema = z.object({
+  timezone: ianaTimezoneSchema.optional(),
+  individualRemindersEnabled: z.boolean().optional(),
+  individualAtRiskEnabled: z.boolean().optional(),
+  individualMilestoneEnabled: z.boolean().optional(),
+  partnershipRemindersEnabled: z.boolean().optional(),
+  partnershipAtRiskEnabled: z.boolean().optional(),
+  partnershipCompletedEnabled: z.boolean().optional(),
+  partnershipMilestoneEnabled: z.boolean().optional(),
+  reminderHourLocal: z.coerce.number().int().min(5).max(22).optional(),
+});
+
+export const submitStreakActivitySchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("learning_reflection"),
+    title: z.string().trim().min(3, "Reflection title must be at least 3 characters.").max(140),
+    reflectionText: z
+      .string()
+      .trim()
+      .min(20, "Write at least 20 characters describing what you learned or applied.")
+      .max(2000),
+    mentorshipId: uuidSchema.optional().nullable(),
+    goalId: uuidSchema.optional().nullable(),
+  }),
+  z.object({
+    kind: z.literal("learning_module_completed"),
+    moduleSlug: z.string().trim().min(3).max(120),
+    moduleTitle: z.string().trim().min(3).max(180),
+    takeaway: z
+      .string()
+      .trim()
+      .min(12, "Summarize one key takeaway (at least 12 characters).")
+      .max(1000),
+  }),
+]);
